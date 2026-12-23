@@ -16,20 +16,10 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Resolve patched production dependencies
-        run: |
-          npm install @hono/node-server@latest zod@latest --no-audit --no-fund
-          echo CASITA_MANIFEST_BEGIN
-          cat package.json
-          echo CASITA_MANIFEST_END
-          echo CASITA_LOCK_BEGIN
-          cat package-lock.json
-          echo CASITA_LOCK_END
       - run: npm run build
       - run: npm test
-      - name: Report production dependency advisories
-        continue-on-error: true
-        run: npm audit --omit=dev
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=moderate
       - name: Build and smoke-test Docker image
         run: |
           docker build -t casita-be:ci .

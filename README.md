@@ -99,7 +99,7 @@ npm test
 npm run build
 ```
 
-CI runs npm ci, the TypeScript build, the test suite, and a Docker build with a mock-mode HTTP smoke test on pushes to main and pull requests. The committed npm lockfile is used for both local development and Docker builds.
+CI runs npm ci, the TypeScript build, the test suite, a production dependency audit, and a Docker build with a mock-mode HTTP smoke test on pushes to main and pull requests. The committed npm lockfile is used for both local development and Docker builds.
 
 Mock mode includes two lights, one plug, and temperature/humidity readings for two rooms. Values are synthetic, not live measurements.
 
