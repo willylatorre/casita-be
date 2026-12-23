@@ -2,6 +2,80 @@
 
 Local-first home automation gateway. The iOS app is in [casita-ui](https://github.com/willylatorre/casita-ui).
 
+## Architecture
+
+Casita is local-first: the Raspberry Pi 5 (4 GB) is the always-on home gateway, while the existing Hetzner CX42 is reserved for a future remote API and synchronization service. Home Assistant handles hardware integrations; Casita exposes a consistent device API.
+
+```mermaid
+flowchart LR
+    subgraph Home["Home network"]
+        subgraph Pi["Raspberry Pi 5 - planned installation"]
+            API["Casita gateway<br/>Hono / TypeScript"]
+            HA["Home Assistant"]
+            API <-->|REST API| HA
+        end
+        Hue["Philips Hue bridge and lights"] <-->|LAN| HA
+        Kasa["TP-Link Kasa plugs"] <-->|LAN| HA
+        Living["SwitchBot Meter Plus<br/>Living room"] -->|BLE| HA
+        Bedroom["SwitchBot Meter Plus<br/>Bedroom"] -->|BLE| HA
+    end
+    Phone["iPhones<br/>Casita SwiftUI"] <-->|Local API / private tunnel| API
+    Cloud["Hetzner CX42<br/>Future cloud API and sync"] -.->|Planned encrypted connection| API
+    Phone -.->|Future remote API over HTTPS| Cloud
+```
+
+Solid connections represent the intended local deployment using the existing gateway API and Home Assistant integrations, not verified hardware connections. Dashed connections are future work. Home Assistant and Casita can run as separate containers on a suitable Raspberry Pi OS installation, or Casita can run separately from Home Assistant OS; the exact deployment method is still to be selected.
+
+### Development before the hardware arrives
+
+```mermaid
+flowchart LR
+    Client["curl / iOS simulator"] -->|Authenticated HTTP| Gateway["Casita gateway on Mac"]
+    Gateway --> Mode{"DEVICE_MODE"}
+    Mode -->|mock| Fixtures["Synthetic lights, plug and room readings"]
+    Mode -->|home-assistant| HA["Home Assistant VM or reachable instance"]
+    HA <-->|LAN| Devices["Hue / Kasa"]
+```
+
+Mock mode needs neither the Pi nor Home Assistant. The real-device path requires a configured Home Assistant instance and working network access.
+
+### Device control and state updates
+
+```mermaid
+sequenceDiagram
+    participant App as Casita client
+    participant API as Casita gateway
+    participant HA as Home Assistant
+    participant Light as Hue light
+    App->>API: GET /v1/devices?kind=all
+    API->>HA: GET /api/states
+    HA-->>API: Entity states
+    API-->>App: Normalized devices
+    App->>API: POST /v1/devices/:id/control
+    API->>HA: Validate target and call light service
+    HA->>Light: Set light state
+    HA-->>API: Service response
+    API-->>App: accepted: true
+    Note over App,API: Accepted is not physical confirmation
+    App->>API: GET /v1/events?kind=all
+    loop Poll every 5 seconds per connected client
+        API->>HA: GET /api/states
+        HA-->>API: Latest states
+        API-->>App: Changed snapshot or heartbeat
+    end
+```
+
+### Hardware and placement
+
+| Hardware | Quantity | Role |
+| --- | ---: | --- |
+| Raspberry Pi 5 (4 GB) | 1 | Home gateway; ordered |
+| SwitchBot Meter Plus | 2 | Living room and bedroom temperature/humidity; ordered |
+| ESPHome Bluetooth proxy | 0 initially | Add one only if reception testing indicates a need |
+| SwitchBot Curtain | 0 | Deferred |
+
+For the 1,100 sq ft rental, start with a centrally positioned Pi, preferably connected via Ethernet, and test BLE readings in both rooms before purchasing a proxy. No thermostat or permanent appliance modifications are required.
+
 ## Development (no Raspberry Pi needed)
 
 Node 22+. On macOS:
