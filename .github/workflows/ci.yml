@@ -15,5 +15,10 @@ jobs:
         with:
           node-version: "22"
       - run: npm install --no-audit --no-fund
+      - name: Export generated npm lockfile for bootstrap
+        run: |
+          echo CASITA_LOCK_BEGIN
+          cat package-lock.json
+          echo CASITA_LOCK_END
       - run: npm run build
       - run: npm test
