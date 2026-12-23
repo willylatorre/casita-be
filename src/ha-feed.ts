@@ -14,6 +14,7 @@ type Options = {
   handshakeMs?: number;
   pingMs?: number;
 };
+export type FeedUpdate = { type: "reset"; ready: boolean } | { type: "state"; id: string; state: HAState | null };
 type Change = { entity_id: string; new_state: HAState | null; time_fired?: string };
 function isState(value: unknown): value is HAState {
   if (!value || typeof value !== "object") return false;
@@ -28,7 +29,7 @@ export class HAStateFeed {
   private socket?: Socket;
   private running = false;
   private states: Map<string, HAState> | null = null;
-  private listeners = new Set<() => void>();
+  private listeners = new Set<(update: FeedUpdate) => void>();
   private reconnect?: ReturnType<typeof setTimeout>;
   private handshake?: ReturnType<typeof setTimeout>;
   private heartbeat?: ReturnType<typeof setInterval>;
@@ -65,12 +66,12 @@ export class HAStateFeed {
     if (!this.states) throw new Error("Home Assistant state not synchronized");
     return structuredClone([...this.states.values()]);
   }
-  subscribe(listener: () => void): () => void {
+  subscribe(listener: (update: FeedUpdate) => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   }
-  private notify() {
-    for (const listener of this.listeners) listener();
+  private notify(update: FeedUpdate) {
+    for (const listener of this.listeners) listener(update);
   }
   private disconnect() {
     clearTimeout(this.handshake);
@@ -83,7 +84,7 @@ export class HAStateFeed {
     }
     if (this.states) {
       this.states = null;
-      this.notify();
+      this.notify({ type: "reset", ready: false });
     }
   }
   private retry() {
@@ -137,8 +138,9 @@ export class HAStateFeed {
           }
           const change: Change = { entity_id: data.entity_id, new_state: data.new_state, time_fired: message.event.time_fired };
           if (phase === "ready") {
-            this.apply(this.states!, change);
-            this.notify();
+            if (this.apply(this.states!, change)) {
+              this.notify({ type: "state", id: change.entity_id, state: change.new_state });
+            }
           } else {
             if (buffered.length >= 10000) throw new Error("Snapshot buffer overflow");
             buffered.push(change);
@@ -160,7 +162,7 @@ export class HAStateFeed {
               send({ id: pendingPing, type: "ping" });
             } catch { fail(); }
           }, this.pingMs);
-          this.notify();
+          this.notify({ type: "reset", ready: true });
         } else if (message.type === "pong" && message.id === pendingPing) {
           pendingPing = undefined;
         }
@@ -172,8 +174,9 @@ export class HAStateFeed {
     // an entity whose snapshot is demonstrably newer than that event.
     const previous = states.get(change.entity_id);
     const incoming = timestamp(change.new_state?.last_updated ?? change.time_fired);
-    if (previous && timestamp(previous.last_updated) > incoming) return;
+    if (previous && timestamp(previous.last_updated) > incoming) return false;
     if (change.new_state === null) states.delete(change.entity_id);
     else states.set(change.entity_id, change.new_state);
+    return true;
   }
 }

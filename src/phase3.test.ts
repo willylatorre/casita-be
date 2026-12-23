@@ -89,3 +89,43 @@ test("history and readiness handle outages without inventing measurements", asyn
     assert.equal((await (await app.request("/v1/history/sensor.bedroom_temperature",auth)).json()).readings.length,1);
   } finally { await history.close(); }
 });
+
+test("history buckets average actual samples, preserve extremes and separate units", async () => {
+  const history = new SensorHistory(":memory:");
+  const base = Math.floor(Date.now()/3600000)*3600000;
+  const id = "sensor.bedroom_temperature";
+  const sample = (value: number, at: number, unit = "°C") =>
+    history.record([{ id, name:"Bedroom", kind:"temperature", available:true, value, unit }], at);
+  try {
+    sample(20,base);
+    sample(22,base+60000);
+    sample(24,base+120000);
+    sample(75,base+180000,"°F");
+    sample(30,base+600000);
+    const now = base+720000;
+    const raw = history.query(id,1,now);
+    assert.equal(raw.length,5);
+    const buckets = history.query(id,1,now,"5m");
+    assert.deepEqual(buckets,[
+      {at:base,kind:"temperature",value:22,unit:"°C",min:20,max:24,count:3},
+      {at:base,kind:"temperature",value:75,unit:"°F",min:75,max:75,count:1},
+      {at:base+600000,kind:"temperature",value:30,unit:"°C",min:30,max:30,count:1}
+    ]);
+    const hourly = history.query(id,1,now,"1h");
+    assert.equal(hourly.length,2);
+    assert.equal(hourly[0].value,24);
+    assert.equal(hourly[0].count,4);
+    const app = createApp(new MockAdapter(),"",15000,{usersJson,history});
+    const auth = {headers:headers(adri)};
+    assert.equal((await app.request("/v1/history/"+id+"?bucket=bad",auth)).status,400);
+    // Use the live clock for the endpoint test (the synthetic points above may be in the future).
+    const response = await app.request("/v1/history/"+id+"?bucket=1h",auth);
+    assert.equal(response.status,200);
+    const payload = await response.json();
+    assert.ok(Array.isArray(payload.readings));
+    assert.ok(payload.readings.length > 0);
+    assert.ok(payload.readings.every((reading: {count:number}) => reading.count > 0));
+    assert.ok(history.status().lastQueryMs !== null);
+    assert.ok(history.status().lastWriteMs !== null);
+  } finally { await history.close(); }
+});

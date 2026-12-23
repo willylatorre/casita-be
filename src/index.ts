@@ -1,3 +1,4 @@
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { serve } from "@hono/node-server";
 import { SensorHistory } from "./history.js";
 import { createApp } from "./app.js";
@@ -16,7 +17,15 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invali
 const gatewayId = process.env.GATEWAY_ID ?? "casita-local";
 if (!/^[a-z][a-z0-9-]{0,63}$/.test(gatewayId)) throw new Error("Invalid GATEWAY_ID");
 const history = process.env.HISTORY_DB ? new SensorHistory(process.env.HISTORY_DB) : undefined;
-const app = createApp(adapter, token, 15000, { usersJson: process.env.CASITA_USERS_JSON, gatewayId, history, mode });
+const eventLoop = monitorEventLoopDelay({ resolution: 20 });
+const runtime = () => ({
+  rssBytes: process.memoryUsage().rss,
+  uptimeSeconds: process.uptime(),
+  eventLoopP95Ms: eventLoop.count ? eventLoop.percentile(95) / 1e6 : null,
+  eventLoopMaxMs: eventLoop.count ? eventLoop.max / 1e6 : null
+});
+const app = createApp(adapter, token, 15000, { usersJson: process.env.CASITA_USERS_JSON, gatewayId, history, mode, runtime });
+eventLoop.enable();
 if (adapter instanceof HomeAssistantAdapter) adapter.start();
 history?.start(adapter);
 const server = serve({ fetch: app.fetch, port, hostname: process.env.HOST ?? "127.0.0.1" });
@@ -24,6 +33,7 @@ let stopping = false;
 async function shutdown() {
   if (stopping) return;
   stopping = true;
+  eventLoop.disable();
   if (adapter instanceof HomeAssistantAdapter) adapter.stop();
   server.close();
   if ("closeAllConnections" in server) server.closeAllConnections();

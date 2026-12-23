@@ -1,4 +1,4 @@
-import { HAStateFeed } from "./ha-feed.js";
+import { HAStateFeed, type FeedUpdate } from "./ha-feed.js";
 
 export type DeviceKind = "light" | "switch" | "temperature" | "humidity";
 type BaseDevice = { id: string; name: string; available: boolean };
@@ -65,15 +65,46 @@ export class HomeAssistantAdapter implements Adapter {
   private readonly baseURL: URL;
   private readonly switchIds: ReadonlySet<string>;
   private readonly feed: HAStateFeed;
+  private devices: Map<string, Device> | null = null;
+  private listeners = new Set<() => void>();
   constructor(url: string, private token: string, switchIds: Iterable<string> = [], private fetcher: typeof fetch = fetch, feed?: HAStateFeed) {
     this.baseURL = new URL(url);
     if (!["http:", "https:"].includes(this.baseURL.protocol) || this.baseURL.username || this.baseURL.password) throw new Error("Invalid HA_URL");
     this.switchIds = new Set(switchIds);
     this.feed = feed ?? new HAStateFeed(this.baseURL, token);
+    this.feed.subscribe(update => this.update(update));
+    try { this.rebuild(); } catch { /* Feed is not ready yet. */ }
   }
   start() { this.feed.start(); }
   stop() { this.feed.stop(); }
-  subscribe(listener: () => void) { return this.feed.subscribe(listener); }
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+  private rebuild() {
+    const devices = new Map<string, Device>();
+    for (const state of this.feed.snapshot()) {
+      const device = normalizeState(state, this.switchIds);
+      if (device) devices.set(device.id, device);
+    }
+    this.devices = devices;
+  }
+  private update(update: FeedUpdate) {
+    if (update.type === "reset") {
+      if (update.ready) this.rebuild();
+      else this.devices = null;
+    } else {
+      if (!this.devices) return;
+      const previous = this.devices.get(update.id);
+      const next = update.state ? normalizeState(update.state, this.switchIds) : null;
+      if (!previous && !next) return;
+      // Normalized devices contain only scalar values with stable property order.
+      if (previous && next && JSON.stringify(previous) === JSON.stringify(next)) return;
+      if (next) this.devices.set(update.id, next);
+      else this.devices.delete(update.id);
+    }
+    for (const listener of this.listeners) listener();
+  }
   private async request(path: string, body?: object) {
     const response = await this.fetcher(new URL(path, this.baseURL), {
       method: body ? "POST" : "GET",
@@ -85,8 +116,8 @@ export class HomeAssistantAdapter implements Adapter {
     return response.json();
   }
   async list(): Promise<Device[]> {
-    const states = this.feed.snapshot();
-    return states.map(s => normalizeState(s, this.switchIds)).filter((d): d is Device => d !== null);
+    if (!this.devices) throw new Error("Home Assistant state not synchronized");
+    return Array.from(this.devices.values(), device => ({ ...device }));
   }
   async control(id: string, command: Command) {
     const domain = /^light\.[a-z0-9_]+$/.test(id) ? "light"

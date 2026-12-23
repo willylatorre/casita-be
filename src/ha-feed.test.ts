@@ -141,3 +141,41 @@ test("two SSE clients share the HA feed and recover after disconnect", {timeout:
     await Promise.all(readers.map(reader => reader.cancel()));
   }
 });
+
+test("normalizes only exposed changes, suppresses noise and isolates callers", async t => {
+  const { feed, sockets } = setup();
+  t.after(() => feed.stop());
+  const socket = sockets[0];
+  const adapter = new HomeAssistantAdapter("https://ha.local:8123", "test-token", [], async () => { throw new Error("Unexpected REST request"); }, feed);
+  handshake(socket);
+  socket.receive({ id: 2, type: "result", success: true, result: [light("on")] });
+  // All subsequent reads/changes must use the incremental cache, not a full snapshot.
+  const snapshot = feed.snapshot.bind(feed);
+  feed.snapshot = () => { throw new Error("Unexpected full snapshot"); };
+  let notifications = 0;
+  const unsubscribe = adapter.subscribe(() => notifications++);
+  t.after(unsubscribe);
+  const initial = await adapter.list();
+  initial[0].name = "mutated";
+  assert.equal((await adapter.list())[0].name, "Room");
+  socket.receive(change(light("on", "2026-01-01T00:00:01.000Z")));
+  const irrelevant = {entity_id:"binary_sensor.noise", state:"on", attributes:{}};
+  socket.receive({id:1,type:"event",event:{event_type:"state_changed",data:{entity_id:irrelevant.entity_id,new_state:irrelevant}}});
+  assert.equal(notifications,0);
+  socket.receive(change(light("off", "2026-01-01T00:00:02.000Z")));
+  assert.equal(notifications,1);
+  const updated = (await adapter.list())[0];
+  assert.equal(updated.kind === "light" && updated.on,false);
+  socket.receive(change(light("on", "2026-01-01T00:00:01.000Z")));
+  assert.equal(notifications,1);
+  socket.receive(change(null));
+  assert.deepEqual(await adapter.list(),[]);
+  assert.equal(notifications,2);
+  feed.snapshot = snapshot;
+  socket.drop();
+  await assert.rejects(adapter.list(), /not synchronized/);
+  await until(() => sockets.length === 2);
+  handshake(sockets[1]);
+  sockets[1].receive({ id:2,type:"result",success:true,result:[light("on")] });
+  assert.equal((await adapter.list()).length,1);
+});

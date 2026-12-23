@@ -10,7 +10,7 @@ const kind = z.enum(["all", "light", "switch", "temperature", "humidity"]);
 function select(devices: Device[], filter: z.infer<typeof kind>) {
   return devices.filter(d => filter === "all" || d.kind === filter).sort((a, b) => a.id.localeCompare(b.id));
 }
-type AppOptions = { usersJson?: string; gatewayId?: string; history?: SensorHistory; mode?: string };
+type AppOptions = { usersJson?: string; gatewayId?: string; history?: SensorHistory; mode?: string; runtime?: () => { rssBytes: number; uptimeSeconds: number; eventLoopP95Ms: number | null; eventLoopMaxMs: number | null } };
 export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, options: AppOptions = {}) {
   const authenticate = createAuthenticator(token, options.usersJson);
   const app = new Hono<{ Variables: { userId: string } }>();
@@ -39,18 +39,20 @@ export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, 
       gatewayId: options.gatewayId ?? "casita-local",
       mode: options.mode ?? "mock",
       deviceService,
-      history: options.history?.status() ?? { enabled: false }
+      history: options.history?.status() ?? { enabled: false },
+      ...(options.runtime ? { runtime: options.runtime() } : {})
     });
   });
   app.get("/v1/history/:id", c => {
     const id = c.req.param("id");
     const rawHours = c.req.query("hours") ?? "24";
     const hours = Number(rawHours);
-    if (!/^sensor\.[a-z0-9_]+$/.test(id) || !/^\d{1,3}$/.test(rawHours) || !Number.isInteger(hours) || hours < 1 || hours > 168) {
-      return c.json({ error: "Invalid sensor id or hours" }, 400);
+    const bucket = z.enum(["raw", "5m", "1h"]).safeParse(c.req.query("bucket") ?? "raw");
+    if (!/^sensor\.[a-z0-9_]+$/.test(id) || !/^\d{1,3}$/.test(rawHours) || !Number.isInteger(hours) || hours < 1 || hours > 168 || !bucket.success) {
+      return c.json({ error: "Invalid sensor id, hours or bucket" }, 400);
     }
     if (!options.history) return c.json({ error: "History disabled" }, 503);
-    return c.json({ id, readings: options.history.query(id, hours) });
+    return c.json({ id, readings: options.history.query(id, hours, Date.now(), bucket.data) });
   });
   app.get("/v1/devices", async c => {
     // Keep the initial iOS prototype compatible; opt into the full registry.

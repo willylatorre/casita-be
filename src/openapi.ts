@@ -27,20 +27,25 @@ export const openapi = {
       "200": response("Status", { type: "object", required: ["gatewayId", "mode", "deviceService", "history"], properties: {
         gatewayId: { type: "string" }, mode: { type: "string", enum: ["mock", "home-assistant"] },
         deviceService: { type: "string", enum: ["ready", "unavailable"] },
+        runtime: { type: "object", properties: { rssBytes: { type: "integer" }, uptimeSeconds: { type: "number" },
+          eventLoopP95Ms: { type: ["number", "null"], description: "Since startup, 20ms sampling resolution" }, eventLoopMaxMs: { type: ["number", "null"] } } },
         history: { type: "object", required: ["enabled"], properties: {
-          enabled: { type: "boolean" }, storageOk: { type: "boolean" }, lastSampleAt: { type: ["integer", "null"], description: "Unix milliseconds" }
+          enabled: { type: "boolean" }, storageOk: { type: "boolean" }, lastSampleAt: { type: ["integer", "null"], description: "Unix milliseconds" },
+          lastWriteMs: { type: ["number", "null"] }, lastQueryMs: { type: ["number", "null"] }
         } }
       } }), "401": error("Unauthorized")
     } } },
     "/v1/history/{id}": { get: { summary: "Minute-sampled local temperature or humidity history",
       parameters: [
         { name: "id", in: "path", required: true, schema: { type: "string", pattern: "^sensor\\.[a-z0-9_]+$" } },
-        { name: "hours", in: "query", schema: { type: "integer", minimum: 1, maximum: 168, default: 24 } }
+        { name: "hours", in: "query", schema: { type: "integer", minimum: 1, maximum: 168, default: 24 } },
+        { name: "bucket", in: "query", schema: { type: "string", enum: ["raw", "5m", "1h"], default: "raw" }, description: "Aggregate into UTC-aligned buckets. Value is the average; min, max and count are returned. Partial buckets and separate rows for different units are possible." }
       ], responses: {
         "200": response("Oldest first; gaps during outages", { type: "object", required: ["id", "readings"], properties: {
           id: { type: "string" }, readings: { type: "array", items: { type: "object", required: ["at", "kind", "value", "unit"], properties: {
             at: { type: "integer", description: "Unix milliseconds, minute bucket" },
-            kind: { type: "string", enum: ["temperature", "humidity"] }, value: { type: "number" }, unit: { type: ["string", "null"] }
+            kind: { type: "string", enum: ["temperature", "humidity"] }, value: { type: "number" }, unit: { type: ["string", "null"] },
+            min: { type: "number" }, max: { type: "number" }, count: { type: "integer", minimum: 1 }
           } } }
         } }), "400": error("Invalid sensor or range"), "401": error("Unauthorized"), "503": error("History disabled"), "502": error("Storage unavailable")
       }

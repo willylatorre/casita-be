@@ -118,13 +118,13 @@ All v1 endpoints require a bearer token. Use distinct per-person tokens in house
 - GET /health (unauthenticated liveness)
 - GET /ready (unauthenticated readiness; 503 when device service or history storage is unavailable)
 - GET /v1/me (authenticated user identity)
-- GET /v1/status (gateway ID, mode, device readiness, history status)
-- GET /v1/history/:id?hours=24 (history for one sensor; 1–168 hours, Unix milliseconds, original units)
+- GET /v1/status (gateway ID, mode, device readiness, history status, last SQLite write and query duration in milliseconds, process RSS, uptime and event-loop delay since startup at 20ms resolution)
+- GET /v1/history/:id?hours=24&bucket=raw (history for one sensor; 1–168 hours, Unix milliseconds, original units; optional 5m or 1h UTC-aligned aggregation with average in value plus min, max, count; gaps remain empty and units are never mixed)
 - GET /v1/devices?kind=all (default kind=light for compatibility with the initial iOS prototype; other filters: switch, temperature, humidity)
 - POST /v1/devices/:id/control with JSON {"on":true,"brightness":70} (brightness optional for lights only; sensors are read-only)
 - GET /v1/events?kind=all (server-sent events; default all). Sends an initial devices snapshot and subsequent changed snapshots, heartbeat when unchanged, gateway_error when unavailable. Uses a single authenticated Home Assistant WebSocket subscription per gateway (mock mode emits changes in memory). Sends heartbeat every 15 seconds of inactivity. Reconnect to obtain a fresh snapshot. No event replay.
 
-The gateway subscribes before requesting the initial state snapshot, buffers concurrent changes, and invalidates its cache on disconnect. It reconnects with exponential backoff (1–30 seconds), reauthenticates, and resynchronizes. Application-level ping/pong detects silent disconnects. GET /v1/devices returns 502 until the cache is synchronized; SSE sends gateway_error and recovers with a fresh snapshot. REST commands still use the Home Assistant service API.
+The adapter maintains an incremental normalized-device cache shared by all clients; irrelevant or unchanged events do not wake SSE clients. The gateway subscribes before requesting the initial state snapshot, buffers concurrent changes, and invalidates its cache on disconnect. It reconnects with exponential backoff (1–30 seconds), reauthenticates, and resynchronizes. Application-level ping/pong detects silent disconnects. GET /v1/devices returns 502 until the cache is synchronized; SSE sends gateway_error and recovers with a fresh snapshot. REST commands still use the Home Assistant service API.
 
 Device IDs are Home Assistant entity IDs. Temperature units are preserved from Home Assistant. An accepted command is not confirmation of the physical state; refresh or wait for the next snapshot.
 
