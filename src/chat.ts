@@ -1,4 +1,4 @@
-import { generateText, Output } from "ai";
+import { generateText, streamText, Output } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
 import { z } from "zod";
 import type { Device } from "./devices.js";
@@ -32,7 +32,7 @@ const instructions = [
   "Questions need no actions. Do not invent history, sensors, or services."
 ].join(" ");
 
-export async function propose(options: ChatOptions, input: z.infer<typeof chatRequest>, devices: Entry[], rooms: Room[]) {
+function generation(options: ChatOptions, input: z.infer<typeof chatRequest>, devices: Entry[], rooms: Room[], signal?: AbortSignal) {
   const names = new Map(rooms.map(r => [r.id, r.name]));
   const snapshot = devices.map(({displayName, roomId, favorite, simulated, name, ...state}: Entry & {
     favorite?: boolean; simulated?: boolean
@@ -42,7 +42,7 @@ export async function propose(options: ChatOptions, input: z.infer<typeof chatRe
     apiKey: options.key,
     fetch: (url, init) => (options.transport ?? fetch)(url, { ...init, redirect: "error" })
   });
-  const result = await generateText({
+  return {
     model: provider.responses(options.model),
     system: instructions,
     prompt: JSON.stringify({ snapshot, history: input.history ?? [], currentMessage: input.message }),
@@ -50,10 +50,12 @@ export async function propose(options: ChatOptions, input: z.infer<typeof chatRe
     providerOptions: { openai: { store: false, strictJsonSchema: true } },
     maxOutputTokens: 1600,
     maxRetries: 0,
-    abortSignal: AbortSignal.timeout(20000)
-  });
-  if (result.finishReason !== "stop") throw new Error("Incomplete answer");
-  const reply = chatReply.parse(result.output);
+    abortSignal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(20000)
+  };
+}
+
+function validateReply(output: unknown, devices: Entry[]) {
+  const reply = chatReply.parse(output);
   const seen = new Set<string>();
   for (const action of reply.actions) {
     const d = devices.find(device => device.id === action.id);
@@ -65,4 +67,35 @@ export async function propose(options: ChatOptions, input: z.infer<typeof chatRe
     seen.add(action.id);
   }
   return reply;
+}
+
+export async function propose(options: ChatOptions, input: z.infer<typeof chatRequest>, devices: Entry[], rooms: Room[]) {
+  const result = await generateText(generation(options, input, devices, rooms));
+  if (result.finishReason !== "stop") throw new Error("Incomplete answer");
+  return validateReply(result.output, devices);
+}
+
+// The partial structured output is untrusted. Stream only provisional answer
+// text. The complete action list is emitted only after schema/capability checks.
+export async function streamProposal(
+  options: ChatOptions, input: z.infer<typeof chatRequest>, devices: Entry[], rooms: Room[],
+  signal: AbortSignal, onPreview: (answer: string) => Promise<void>
+) {
+  const result = streamText({ ...generation(options, input, devices, rooms, signal), onError: () => {} });
+  let previous = "";
+  let lastWrite = 0;
+  const consume = async () => {
+    for await (const partial of result.partialOutputStream) {
+      signal.throwIfAborted();
+      const text = typeof partial.answer === "string" ? partial.answer.slice(0, 1200) : "";
+      if (!text || text === previous || Date.now() - lastWrite < 40) continue;
+      previous = text;
+      lastWrite = Date.now();
+      await onPreview(text);
+    }
+  };
+  const [, output, finishReason] = await Promise.all([consume(), result.output, result.finishReason]);
+  signal.throwIfAborted();
+  if (finishReason !== "stop") throw new Error("Incomplete answer");
+  return validateReply(output, devices);
 }

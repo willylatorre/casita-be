@@ -1,6 +1,6 @@
-import { chatRequest, propose, type ChatOptions } from "./chat.js";
+import { chatRequest, propose, streamProposal, type ChatOptions } from "./chat.js";
 import { bodyLimit } from "hono/body-limit";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { createAuthenticator } from "./auth.js";
 import type { SensorHistory } from "./history.js";
@@ -29,7 +29,7 @@ export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, 
     await next();
   });
   const usage = new Map<string, { since: number; count: number }>();
-  app.post("/v1/chat", bodyLimit({ maxSize: 32768 }), async c => {
+  const handleChat = (streaming: boolean) => async (c: Context<{ Variables: { userId: string } }>) => {
     if (!options.chat || !options.home) return c.json({ error: "Chat is disabled on this gateway." }, 503);
     const input = chatRequest.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ error: "Check your message length." }, 400);
@@ -42,12 +42,32 @@ export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, 
     }
     if (++bucket.count > 10) return c.json({ error: "Try again in a minute." }, 429);
     const devices = options.home.catalog(await adapter.list(), user, options.mode !== "home-assistant");
+    const rooms = options.home.rooms();
+    const chat = options.chat;
+    if (streaming) {
+      c.header("X-Accel-Buffering", "no");
+      return streamSSE(c, async stream => {
+        const controller = new AbortController();
+        stream.onAbort(() => controller.abort());
+        const signal = AbortSignal.any([controller.signal, c.req.raw.signal]);
+        try {
+          const reply = await streamProposal(chat, input.data, devices, rooms, signal, async answer => {
+            if (!stream.aborted) await stream.writeSSE({ event: "preview", data: JSON.stringify({ answer }) });
+          });
+          if (!signal.aborted && !stream.aborted) await stream.writeSSE({ event: "result", data: JSON.stringify(reply) });
+        } catch {
+          if (!signal.aborted && !stream.aborted) await stream.writeSSE({ event: "error", data: JSON.stringify({ error: "Chat could not produce a valid reply. No commands sent." }) });
+        } finally { controller.abort(); }
+      });
+    }
     try {
-      return c.json(await propose(options.chat, input.data, devices, options.home.rooms()));
+      return c.json(await propose(chat, input.data, devices, rooms));
     } catch {
       return c.json({ error: "Chat could not produce a valid reply. No commands sent." }, 502);
     }
-  });
+  };
+  app.post("/v1/chat", bodyLimit({ maxSize: 32768 }), handleChat(false));
+  app.post("/v1/chat/stream", bodyLimit({ maxSize: 32768 }), handleChat(true));
   app.get("/ready", async c => {
     c.header("Cache-Control", "no-store");
     try {

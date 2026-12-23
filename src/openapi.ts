@@ -39,6 +39,15 @@ export const openapi = {
         "429": error("Rate limited"), "502": error("Invalid response or service unavailable"), "503": error("Disabled")
       }
     } },
+    "/v1/chat/stream": { post: {
+      summary: "Stream provisional answer text, followed by a validated proposal",
+      requestBody: { required: true, content: json(z.toJSONSchema(chatRequest)) },
+      responses: {
+        "200": { description: "SSE events: preview (answer string, replaces previous preview), result (complete ChatReply), or error (terminal). No actions in previews; disconnect cancels generation. EOF without result is incomplete.", content: { "text/event-stream": { schema: { type: "string" } } } },
+        "400": error("Invalid request"), "401": error("Unauthorized"), "413": { description: "Payload too large" },
+        "429": error("Rate limited"), "502": error("Device service unavailable"), "503": error("Disabled")
+      }
+    } },
     "/v1/home": {get:{summary:"Rooms and capability catalog with household metadata and per-user favorites",responses:{
       "200":response("Home", {type:"object",required:["rooms","devices"],properties:{
         rooms:{type:"array",items:{type:"object",required:["id","name"],properties:{id:{type:"string"},name:{type:"string"}}}},
