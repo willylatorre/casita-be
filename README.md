@@ -83,7 +83,7 @@ For the 1,100 sq ft rental, start with a centrally positioned Pi, preferably con
 Node 22+. On macOS:
 
 ```sh
-npm install
+npm ci
 cp .env.example .env
 # Replace CASITA_TOKEN in .env with the output of: openssl rand -hex 32
 node --env-file=.env --import tsx --watch src/index.ts
@@ -98,6 +98,8 @@ curl -N -H "Authorization: Bearer $CASITA_TOKEN" http://localhost:3000/v1/events
 npm test
 npm run build
 ```
+
+CI runs npm ci, the TypeScript build and the test suite on pushes to main and pull requests. The committed npm lockfile is used for both local development and Docker builds.
 
 Mock mode includes two lights, one plug, and temperature/humidity readings for two rooms. Values are synthetic, not live measurements.
 
