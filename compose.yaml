@@ -1,0 +1,48 @@
+services:
+  gateway:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3000"
+      DEVICE_MODE: ${DEVICE_MODE:-mock}
+      CASITA_TOKEN: ${CASITA_TOKEN:-}
+      CASITA_USERS_JSON: ${CASITA_USERS_JSON:-}
+      GATEWAY_ID: ${GATEWAY_ID:-casita-local}
+      HA_URL: ${HA_URL:-http://host.docker.internal:8123}
+      HA_TOKEN: ${HA_TOKEN:-}
+      HA_SWITCH_IDS: ${HA_SWITCH_IDS:-}
+      HISTORY_DB: /app/data/history.sqlite
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - history:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 15s
+  homeassistant:
+    profiles: ["ha"]
+    image: ${HA_IMAGE:-ghcr.io/home-assistant/home-assistant:stable}
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 60s
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    volumes:
+      - ha-config:/config
+      - /run/dbus:/run/dbus:ro
+      - /etc/localtime:/etc/localtime:ro
+volumes:
+  history:
+  ha-config:

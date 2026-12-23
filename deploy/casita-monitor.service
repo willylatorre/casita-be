@@ -1,0 +1,14 @@
+[Unit]
+Description=Check Casita gateway readiness over private HTTPS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+EnvironmentFile=/etc/casita/monitor.env
+ExecStart=/usr/local/bin/casita-monitor
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

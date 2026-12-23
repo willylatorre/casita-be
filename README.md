@@ -4,7 +4,7 @@ Local-first home automation gateway. The iOS app is in [casita-ui](https://githu
 
 ## Architecture
 
-Casita is local-first: the Raspberry Pi 5 (4 GB) is the always-on home gateway, while the existing Hetzner CX42 is reserved for a future remote API and synchronization service. Home Assistant handles hardware integrations; Casita exposes a consistent device API.
+Casita is local-first: the Raspberry Pi 5 (4 GB) is the always-on home gateway, while the existing Hetzner CX42 can optionally monitor the gateway over a private network. Home Assistant handles hardware integrations; Casita exposes a consistent device API.
 
 ```mermaid
 flowchart LR
@@ -19,12 +19,12 @@ flowchart LR
         Living["SwitchBot Meter Plus<br/>Living room"] -->|BLE| HA
         Bedroom["SwitchBot Meter Plus<br/>Bedroom"] -->|BLE| HA
     end
-    Phone["iPhones<br/>Casita SwiftUI"] <-->|Local API / private tunnel| API
-    Cloud["Hetzner CX42<br/>Future cloud API and sync"] -.->|Planned encrypted connection| API
-    Phone -.->|Future remote API over HTTPS| Cloud
+    Phone["iPhones<br/>Casita SwiftUI + Tailscale"] <-->|Private HTTPS via Tailscale Serve| API
+    Cloud["Hetzner CX42<br/>Optional readiness monitor"] -.->|Private HTTPS| API
+    API --> History[("Local SQLite history")]
 ```
 
-Solid connections represent the intended local deployment using the existing gateway API and Home Assistant integrations, not verified hardware connections. Dashed connections are future work. Home Assistant and Casita can run as separate containers on a suitable Raspberry Pi OS installation, or Casita can run separately from Home Assistant OS; the exact deployment method is still to be selected.
+Solid connections represent the intended local deployment using the existing gateway API and Home Assistant integrations, not verified hardware connections. Dashed connections are optional and not deployed. Home Assistant and Casita can run as separate containers on a suitable Raspberry Pi OS installation, or Casita can run separately from Home Assistant OS. See the [deployment guide](docs/deployment.md) for the Raspberry Pi OS + Compose option.
 
 ### Development before the hardware arrives
 
@@ -99,7 +99,7 @@ npm test
 npm run build
 ```
 
-CI runs npm ci, the TypeScript build, the test suite, a production dependency audit, and a Docker build with a mock-mode HTTP smoke test on pushes to main and pull requests. The committed npm lockfile is used for both local development and Docker builds.
+CI runs npm ci, the TypeScript build, the test suite, a production dependency audit, Compose persistence verification, and a Docker build with a mock-mode HTTP smoke test on pushes to main and pull requests. The committed npm lockfile is used for both local development and Docker builds.
 
 Mock mode includes two lights, one plug, and temperature/humidity readings for two rooms. Values are synthetic, not live measurements.
 
@@ -113,9 +113,13 @@ The example token is intentionally blank; the gateway rejects the legacy placeho
 
 Machine-readable OpenAPI 3.1: GET /openapi.json (no credentials required). The specification is defined in src/openapi.ts.
 
-All v1 endpoints require Authorization: Bearer <CASITA_TOKEN>.
+All v1 endpoints require a bearer token. Use distinct per-person tokens in household mode; the legacy single token is supported for development and migration.
 
 - GET /health (unauthenticated liveness)
+- GET /ready (unauthenticated readiness; 503 when device service or history storage is unavailable)
+- GET /v1/me (authenticated user identity)
+- GET /v1/status (gateway ID, mode, device readiness, history status)
+- GET /v1/history/:id?hours=24 (history for one sensor; 1–168 hours, Unix milliseconds, original units)
 - GET /v1/devices?kind=all (default kind=light for compatibility with the initial iOS prototype; other filters: switch, temperature, humidity)
 - POST /v1/devices/:id/control with JSON {"on":true,"brightness":70} (brightness optional for lights only; sensors are read-only)
 - GET /v1/events?kind=all (server-sent events; default all). Sends an initial devices snapshot and subsequent changed snapshots, heartbeat when unchanged, gateway_error when unavailable. Uses a single authenticated Home Assistant WebSocket subscription per gateway (mock mode emits changes in memory). Sends heartbeat every 15 seconds of inactivity. Reconnect to obtain a fresh snapshot. No event replay.
@@ -126,4 +130,9 @@ Device IDs are Home Assistant entity IDs. Temperature units are preserved from H
 
 ## Scope
 
-This is a single-household gateway prototype, not yet a separate cloud relay. Shared bearer-token auth is temporary; individual users, secure remote gateway synchronization, persistent history, local automation, additional adapters are future milestones. The existing iOS prototype still uses the light-only API. No deployment or real-device verification has been performed.
+This is a single-household gateway prototype, not a public cloud relay. Household users have separate static tokens with equal permissions; rotation requires a gateway restart. Local history stores one sample per sensor per minute, retains 30 days and does not replicate to Hetzner. Private access and monitoring are documented but not deployed. Local automation and additional adapters are future milestones. The existing iOS prototype still uses the light-only API. No deployment or real-device verification has been performed.
+
+## Future devices
+
+- Midea 10,000 BTU U-shaped window inverter AC, purchased July 2026 (2026 product version, SmartHome app). Exact model number and compatible HA integration to confirm in summer; no AC commands implemented.
+- Blink doorbell, Petcube 360, Apple TV, LG TV and Samsung laundry: pending integration research and testing.

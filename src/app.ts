@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { timingSafeEqual } from "node:crypto";
+import { createAuthenticator } from "./auth.js";
+import type { SensorHistory } from "./history.js";
 import { z } from "zod";
 import { openapi } from "./openapi.js";
 import type { Adapter, Device } from "./devices.js";
@@ -9,19 +10,47 @@ const kind = z.enum(["all", "light", "switch", "temperature", "humidity"]);
 function select(devices: Device[], filter: z.infer<typeof kind>) {
   return devices.filter(d => filter === "all" || d.kind === filter).sort((a, b) => a.id.localeCompare(b.id));
 }
-export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000) {
-  if (token.length < 24 || token === "replace-with-a-long-random-secret") {
-    throw new Error("CASITA_TOKEN must be a non-placeholder secret of at least 24 characters");
-  }
-  const app = new Hono();
+type AppOptions = { usersJson?: string; gatewayId?: string; history?: SensorHistory; mode?: string };
+export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, options: AppOptions = {}) {
+  const authenticate = createAuthenticator(token, options.usersJson);
+  const app = new Hono<{ Variables: { userId: string } }>();
   app.get("/health", c => c.json({ status: "ok" }));
   app.get("/openapi.json", c => c.json(openapi));
   app.use("/v1/*", async (c, next) => {
-    const actual = Buffer.from(c.req.header("Authorization") ?? "");
-    const expected = Buffer.from("Bearer " + token);
-    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return c.json({ error: "Unauthorized" }, 401);
+    const userId = authenticate(c.req.header("Authorization"));
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    c.set("userId", userId);
     c.header("Cache-Control", "no-store");
     await next();
+  });
+  app.get("/ready", async c => {
+    c.header("Cache-Control", "no-store");
+    try {
+      await adapter.list();
+      if (options.history && !options.history.status().storageOk) throw new Error("History unavailable");
+      return c.json({ status: "ready" });
+    } catch { return c.json({ status: "unavailable" }, 503); }
+  });
+  app.get("/v1/me", c => c.json({ id: c.get("userId") }));
+  app.get("/v1/status", async c => {
+    let deviceService = "ready";
+    try { await adapter.list(); } catch { deviceService = "unavailable"; }
+    return c.json({
+      gatewayId: options.gatewayId ?? "casita-local",
+      mode: options.mode ?? "mock",
+      deviceService,
+      history: options.history?.status() ?? { enabled: false }
+    });
+  });
+  app.get("/v1/history/:id", c => {
+    const id = c.req.param("id");
+    const rawHours = c.req.query("hours") ?? "24";
+    const hours = Number(rawHours);
+    if (!/^sensor\\.[a-z0-9_]+$/.test(id) || !/^\\d{1,3}$/.test(rawHours) || !Number.isInteger(hours) || hours < 1 || hours > 168) {
+      return c.json({ error: "Invalid sensor id or hours" }, 400);
+    }
+    if (!options.history) return c.json({ error: "History disabled" }, 503);
+    return c.json({ id, readings: options.history.query(id, hours) });
   });
   app.get("/v1/devices", async c => {
     // Keep the initial iOS prototype compatible; opt into the full registry.
