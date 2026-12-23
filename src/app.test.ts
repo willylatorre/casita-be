@@ -4,20 +4,46 @@ import { createApp } from "./app.js";
 import { MockAdapter } from "./devices.js";
 const token = "test-only-token-1234567890";
 const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
-test("requires authentication", async () => {
-  assert.equal((await createApp(new MockAdapter(), token).request("/v1/devices")).status, 401);
-});
-test("lists and controls lights", async () => {
+test("requires authentication for registry and stream", async () => {
   const app = createApp(new MockAdapter(), token);
-  const response = await app.request("/v1/devices/light.bedroom/control", { method: "POST", headers, body: JSON.stringify({on:true,brightness:75}) });
+  assert.equal((await app.request("/v1/devices")).status, 401);
+  assert.equal((await app.request("/v1/events")).status, 401);
+});
+test("lists lights by default and supports the full registry", async () => {
+  const app = createApp(new MockAdapter(), token);
+  const lights = await (await app.request("/v1/devices", {headers})).json();
+  assert.equal(lights.devices.length, 2);
+  const all = await (await app.request("/v1/devices?kind=all", {headers})).json();
+  assert.equal(all.devices.length, 7);
+  assert.equal(all.devices.filter((d: {kind:string}) => d.kind === "temperature").length, 2);
+  assert.equal((await app.request("/v1/devices?kind=invalid", {headers})).status, 400);
+});
+test("controls lights and switches, rejects sensor commands", async () => {
+  const app = createApp(new MockAdapter(), token);
+  const request = (id: string, body: object) => app.request("/v1/devices/"+id+"/control", {method:"POST",headers,body:JSON.stringify(body)});
+  assert.equal((await request("light.bedroom", {on:true,brightness:75})).status, 200);
+  assert.equal((await request("switch.desk_lamp", {on:true})).status, 200);
+  assert.equal((await request("sensor.bedroom_temperature", {on:true})).status, 422);
+  assert.equal((await request("switch.desk_lamp", {on:true,brightness:50})).status, 422);
+  assert.equal((await request("light.bedroom", {on:false,brightness:50})).status, 422);
+  assert.equal((await request("light.bedroom", {on:true,brightness:101})).status, 400);
+  assert.equal((await request("light.missing", {on:true})).status, 404);
+  const data = await (await app.request("/v1/devices?kind=all", {headers})).json();
+  const light = data.devices.find((d: {id:string}) => d.id === "light.bedroom");
+  assert.equal(light.on, true);
+  assert.equal(light.brightness, 75);
+});
+test("stream sends an authenticated initial snapshot", async () => {
+  const app = createApp(new MockAdapter(), token, 10);
+  const response = await app.request("/v1/events?kind=temperature", {headers});
   assert.equal(response.status, 200);
-  const data = await (await app.request("/v1/devices", {headers})).json();
-  assert.equal(data.devices[1].on, true);
-  assert.equal(data.devices[1].brightness, 75);
-});
-test("rejects invalid brightness and unknown devices", async () => {
-  const app = createApp(new MockAdapter(), token);
-  const request = (id: string, brightness: number) => app.request("/v1/devices/"+id+"/control", {method:"POST",headers,body:JSON.stringify({on:true,brightness})});
-  assert.equal((await request("light.bedroom", 101)).status, 400);
-  assert.equal((await request("light.missing", 50)).status, 404);
+  assert.match(response.headers.get("content-type") ?? "", /text\/event-stream/);
+  const reader = response.body!.getReader();
+  try {
+    const chunk = await reader.read();
+    const text = new TextDecoder().decode(chunk.value);
+    assert.match(text, /event: devices/);
+    assert.match(text, /sensor.bedroom_temperature/);
+    assert.doesNotMatch(text, /light.bedroom/);
+  } finally { await reader.cancel(); }
 });

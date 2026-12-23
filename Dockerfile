@@ -6,7 +6,7 @@ COPY src ./src
 RUN npm run build
 FROM node:22-alpine
 WORKDIR /app
-ENV NODE_ENV=production
+ENV NODE_ENV=production HOST=0.0.0.0
 COPY package.json ./
 RUN npm install --omit=dev
 COPY --from=build /app/dist ./dist

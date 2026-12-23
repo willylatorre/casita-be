@@ -6,6 +6,10 @@ if (!["mock", "home-assistant"].includes(mode)) throw new Error("Invalid DEVICE_
 const token = process.env.CASITA_TOKEN ?? "";
 const url = process.env.HA_URL;
 const haToken = process.env.HA_TOKEN;
+const switchIds = (process.env.HA_SWITCH_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean);
+if (switchIds.some(id => !/^switch\.[a-z0-9_]+$/.test(id))) throw new Error("Invalid HA_SWITCH_IDS");
 if (mode === "home-assistant" && (!url || !haToken)) throw new Error("HA_URL and HA_TOKEN required");
-const adapter = mode === "home-assistant" ? new HomeAssistantAdapter(url!, haToken!) : new MockAdapter();
-serve({ fetch: createApp(adapter, token).fetch, port: Number(process.env.PORT ?? 3000), hostname: "0.0.0.0" });
+const adapter = mode === "home-assistant" ? new HomeAssistantAdapter(url!, haToken!, switchIds) : new MockAdapter();
+const port = Number(process.env.PORT ?? 3000);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
+serve({ fetch: createApp(adapter, token).fetch, port, hostname: process.env.HOST ?? "127.0.0.1" });

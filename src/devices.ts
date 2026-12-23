@@ -1,47 +1,85 @@
-export type Device = { id: string; name: string; kind: "light"; available: boolean; on: boolean; brightness: number | null };
+export type DeviceKind = "light" | "switch" | "temperature" | "humidity";
+type BaseDevice = { id: string; name: string; available: boolean };
+export type Light = BaseDevice & { kind: "light"; on: boolean; brightness: number | null };
+export type Switch = BaseDevice & { kind: "switch"; on: boolean };
+export type Sensor = BaseDevice & { kind: "temperature" | "humidity"; value: number | null; unit: string | null };
+export type Device = Light | Switch | Sensor;
 export type Command = { on: boolean; brightness?: number };
 export interface Adapter {
   list(): Promise<Device[]>;
   control(id: string, command: Command): Promise<void>;
 }
+
 export class MockAdapter implements Adapter {
   private devices: Device[] = [
     { id: "light.living_room", name: "Living room", kind: "light", available: true, on: true, brightness: 65 },
-    { id: "light.bedroom", name: "Bedroom", kind: "light", available: true, on: false, brightness: 40 }
+    { id: "light.bedroom", name: "Bedroom", kind: "light", available: true, on: false, brightness: 40 },
+    { id: "switch.desk_lamp", name: "Desk lamp", kind: "switch", available: true, on: false },
+    { id: "sensor.living_room_temperature", name: "Living room temperature", kind: "temperature", available: true, value: 21.4, unit: "°C" },
+    { id: "sensor.living_room_humidity", name: "Living room humidity", kind: "humidity", available: true, value: 43, unit: "%" },
+    { id: "sensor.bedroom_temperature", name: "Bedroom temperature", kind: "temperature", available: true, value: 20.2, unit: "°C" },
+    { id: "sensor.bedroom_humidity", name: "Bedroom humidity", kind: "humidity", available: true, value: 47, unit: "%" }
   ];
   async list() { return structuredClone(this.devices); }
   async control(id: string, command: Command) {
     const device = this.devices.find(d => d.id === id);
-    if (!device) throw new Error("Device not found");
+    if (!device || (device.kind !== "light" && device.kind !== "switch")) throw new Error("Not controllable");
+    if (!device.available || (device.kind === "switch" && command.brightness !== undefined)) throw new Error("Unsupported command");
     device.on = command.on;
-    if (command.brightness !== undefined) device.brightness = command.brightness;
+    if (device.kind === "light" && command.on && command.brightness !== undefined) device.brightness = command.brightness;
   }
 }
-type HAState = { entity_id: string; state: string; attributes: { friendly_name?: string; brightness?: number } };
+
+type HAState = {
+  entity_id: string; state: string;
+  attributes: { friendly_name?: string; brightness?: number; device_class?: string; unit_of_measurement?: string };
+};
+export function normalizeState(s: HAState, switchIds: ReadonlySet<string>): Device | null {
+  const id = s.entity_id;
+  const base = { id, name: s.attributes.friendly_name ?? id, available: !["unknown", "unavailable"].includes(s.state) };
+  if (id.startsWith("light.")) {
+    return { ...base, kind: "light", on: s.state === "on",
+      brightness: typeof s.attributes.brightness === "number" && Number.isFinite(s.attributes.brightness)
+        ? Math.max(0, Math.min(100, Math.round(s.attributes.brightness / 255 * 100))) : null };
+  }
+  if (id.startsWith("switch.") && switchIds.has(id)) return { ...base, kind: "switch", on: s.state === "on" };
+  const kind = s.attributes.device_class;
+  if (id.startsWith("sensor.") && (kind === "temperature" || kind === "humidity")) {
+    const value = s.state.trim() === "" ? NaN : Number(s.state);
+    return { ...base, kind, available: base.available && Number.isFinite(value),
+      value: base.available && Number.isFinite(value) ? value : null, unit: s.attributes.unit_of_measurement ?? null };
+  }
+  return null;
+}
+
 export class HomeAssistantAdapter implements Adapter {
-  constructor(private url: string, private token: string) {}
+  private readonly baseURL: URL;
+  private readonly switchIds: ReadonlySet<string>;
+  constructor(url: string, private token: string, switchIds: Iterable<string> = [], private fetcher: typeof fetch = fetch) {
+    this.baseURL = new URL(url);
+    if (!["http:", "https:"].includes(this.baseURL.protocol) || this.baseURL.username || this.baseURL.password) throw new Error("Invalid HA_URL");
+    this.switchIds = new Set(switchIds);
+  }
   private async request(path: string, body?: object) {
-    const response = await fetch(new URL(path, this.url), {
+    const response = await this.fetcher(new URL(path, this.baseURL), {
       method: body ? "POST" : "GET",
       headers: { Authorization: "Bearer " + this.token, "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(8000)
+      signal: AbortSignal.timeout(8000), redirect: "error"
     });
     if (!response.ok) throw new Error("Home Assistant request failed");
     return response.json();
   }
   async list(): Promise<Device[]> {
     const states = await this.request("/api/states") as HAState[];
-    return states.filter(s => s.entity_id.startsWith("light.")).map(s => ({
-      id: s.entity_id, name: s.attributes.friendly_name ?? s.entity_id,
-      kind: "light", available: !["unknown", "unavailable"].includes(s.state),
-      on: s.state === "on", brightness: typeof s.attributes.brightness === "number" ? Math.round(s.attributes.brightness / 255 * 100) : null
-    }));
+    return states.map(s => normalizeState(s, this.switchIds)).filter((d): d is Device => d !== null);
   }
   async control(id: string, command: Command) {
-    if (!/^light\.[a-z0-9_]+$/.test(id)) throw new Error("Invalid light ID");
-    await this.request("/api/services/light/" + (command.on ? "turn_on" : "turn_off"), {
-      entity_id: id, ...(command.on && command.brightness !== undefined ? { brightness_pct: command.brightness } : {})
+    const domain = /^light\.[a-z0-9_]+$/.test(id) ? "light"
+      : /^switch\.[a-z0-9_]+$/.test(id) && this.switchIds.has(id) ? "switch" : null;
+    if (!domain || (domain === "switch" && command.brightness !== undefined)) throw new Error("Unsupported command");
+    await this.request("/api/services/" + domain + "/" + (command.on ? "turn_on" : "turn_off"), {
+      entity_id: id, ...(domain === "light" && command.on && command.brightness !== undefined ? { brightness_pct: command.brightness } : {})
     });
   }
 }
