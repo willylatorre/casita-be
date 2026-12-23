@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HAStateFeed, type Socket } from "./ha-feed.js";
+import { createApp } from "./app.js";
 import { HomeAssistantAdapter } from "./devices.js";
 class FakeSocket implements Socket {
   onmessage: Socket["onmessage"] = null;
@@ -102,4 +103,41 @@ test("auth rejection retries and missing pong invalidates the cache", async t =>
   assert.equal(feed.snapshot().length, 1);
   await until(() => sockets.length >= 3);
   assert.throws(() => feed.snapshot());
+});
+
+test("two SSE clients share the HA feed and recover after disconnect", {timeout: 3000}, async t => {
+  const { feed, sockets } = setup();
+  t.after(() => feed.stop());
+  const adapter = new HomeAssistantAdapter("https://ha.local:8123", "test-token", [], async () => { throw new Error("Unexpected REST request"); }, feed);
+  const token = "test-only-token-1234567890";
+  const headers = { Authorization: "Bearer " + token };
+  const app = createApp(adapter, token, 60000);
+  const first = await app.request("/v1/events?kind=light", {headers});
+  const second = await app.request("/v1/events?kind=light", {headers});
+  const readers = [first.body!.getReader(), second.body!.getReader()];
+  async function readBoth(pattern: RegExp) {
+    for (const reader of readers) {
+      const chunk = await reader.read();
+      assert.match(new TextDecoder().decode(chunk.value), pattern);
+    }
+  }
+  try {
+    await readBoth(/event: gateway_error/);
+    assert.equal((await app.request("/v1/devices", {headers})).status, 502);
+    handshake(sockets[0]);
+    sockets[0].receive({ id: 2, type: "result", success: true, result: [light("on")] });
+    await readBoth(/"on":true/);
+    assert.equal(sockets.length, 1);
+    sockets[0].receive(change(light("off", "2026-01-01T00:00:02.000Z")));
+    await readBoth(/"on":false/);
+    sockets[0].drop();
+    await readBoth(/event: gateway_error/);
+    await until(() => sockets.length === 2);
+    handshake(sockets[1]);
+    sockets[1].receive({ id: 2, type: "result", success: true, result: [light("on")] });
+    await readBoth(/"on":true/);
+    assert.equal(sockets[1].sent.filter(m => m.type === "get_states").length, 1);
+  } finally {
+    await Promise.all(readers.map(reader => reader.cancel()));
+  }
 });

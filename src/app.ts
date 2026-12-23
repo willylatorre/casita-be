@@ -35,6 +35,7 @@ export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000) 
       let previous: string | undefined;
       let previousEvent: string | undefined;
       let dirty = true;
+      let heartbeatAt = performance.now() + heartbeatMs;
       let wake: (() => void) | undefined;
       const unsubscribe = adapter.subscribe(() => { dirty = true; wake?.(); });
       stream.onAbort(() => { unsubscribe(); wake?.(); });
@@ -42,7 +43,7 @@ export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000) 
         while (!stream.aborted) {
           if (!dirty) {
             await new Promise<void>(resolve => {
-              const timer = setTimeout(() => { wake = undefined; resolve(); }, heartbeatMs);
+              const timer = setTimeout(() => { wake = undefined; resolve(); }, Math.max(0, heartbeatAt - performance.now()));
               wake = () => { clearTimeout(timer); wake = undefined; resolve(); };
               if (dirty || stream.aborted) wake();
             });
@@ -68,11 +69,14 @@ export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000) 
               previous = snapshot;
               previousEvent = snapshotEvent;
             } else {
-              // An unrelated or duplicate state change is not a heartbeat.
-              continue;
+              // Unrelated state changes must not starve the keepalive.
+              if (performance.now() < heartbeatAt) continue;
             }
           }
-          if (!stream.aborted) await stream.writeSSE({ event, data });
+          if (!stream.aborted) {
+            await stream.writeSSE({ event, data });
+            heartbeatAt = performance.now() + heartbeatMs;
+          }
         }
       } finally {
         unsubscribe();
