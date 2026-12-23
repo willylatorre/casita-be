@@ -1,0 +1,11 @@
+import { serve } from "@hono/node-server";
+import { createApp } from "./app.js";
+import { HomeAssistantAdapter, MockAdapter } from "./devices.js";
+const mode = process.env.DEVICE_MODE ?? "mock";
+if (!["mock", "home-assistant"].includes(mode)) throw new Error("Invalid DEVICE_MODE");
+const token = process.env.CASITA_TOKEN ?? "";
+const url = process.env.HA_URL;
+const haToken = process.env.HA_TOKEN;
+if (mode === "home-assistant" && (!url || !haToken)) throw new Error("HA_URL and HA_TOKEN required");
+const adapter = mode === "home-assistant" ? new HomeAssistantAdapter(url!, haToken!) : new MockAdapter();
+serve({ fetch: createApp(adapter, token).fetch, port: Number(process.env.PORT ?? 3000), hostname: "0.0.0.0" });
