@@ -1,3 +1,5 @@
+import { generateText, Output } from "ai";
+import { createOpenAI } from "@ai-sdk/openai";
 import { z } from "zod";
 import type { Device } from "./devices.js";
 
@@ -36,28 +38,22 @@ export async function propose(options: ChatOptions, input: z.infer<typeof chatRe
     favorite?: boolean; simulated?: boolean
   }) => ({ ...state, name: displayName, room: names.get(roomId) }));
   if (JSON.stringify(snapshot).length > 48000) throw new Error("Catalog too large");
-  const { $schema, ...schema } = z.toJSONSchema(chatReply);
-  const response = await (options.transport ?? fetch)("https://api.openai.com/v1/responses", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(20000),
-    headers: { Authorization: "Bearer " + options.key, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: options.model, store: false, instructions, max_output_tokens: 1600,
-      input: JSON.stringify({ snapshot, history: input.history ?? [], currentMessage: input.message }),
-      text: { format: { type: "json_schema", name: "casita_reply", strict: true, schema } }
-    })
+  const provider = createOpenAI({
+    apiKey: options.key,
+    fetch: (url, init) => (options.transport ?? fetch)(url, { ...init, redirect: "error" })
   });
-  if (!response.ok) throw new Error("Provider unavailable");
-  const result = z.object({
-    status: z.literal("completed"),
-    output: z.array(z.object({
-      type: z.string(), content: z.array(z.object({
-        type: z.string(), text: z.string().optional()
-      })).optional()
-    }))
-  }).parse(await response.json());
-  const parts = result.output.filter(o => o.type === "message").flatMap(o => o.content ?? []);
-  if (parts.length !== 1 || parts[0].type !== "output_text") throw new Error("No answer");
-  const reply = chatReply.parse(JSON.parse(parts[0].text ?? ""));
+  const result = await generateText({
+    model: provider.responses(options.model),
+    system: instructions,
+    prompt: JSON.stringify({ snapshot, history: input.history ?? [], currentMessage: input.message }),
+    output: Output.object({ schema: chatReply, name: "casita_reply" }),
+    providerOptions: { openai: { store: false, strictJsonSchema: true } },
+    maxOutputTokens: 1600,
+    maxRetries: 0,
+    abortSignal: AbortSignal.timeout(20000)
+  });
+  if (result.finishReason !== "stop") throw new Error("Incomplete answer");
+  const reply = chatReply.parse(result.output);
   const seen = new Set<string>();
   for (const action of reply.actions) {
     const d = devices.find(device => device.id === action.id);

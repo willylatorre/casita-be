@@ -144,7 +144,7 @@ Run without hardware using DEVICE_MODE=simulator. The legacy mock mode remains u
 
 ## Optional chat
 
-Set OPENAI_API_KEY and OPENAI_MODEL in the gateway process environment and restart. Use a model supporting strict JSON Schema on the Responses API. Keep credentials out of source control and the iPhone. When either variable is absent the endpoint returns 503. Enabling this allows all authenticated household users to incur API charges. Each user can send ten requests per minute per process.
+Set OPENAI_API_KEY and OPENAI_MODEL in the gateway process environment and restart. Chat uses Vercel AI SDK (`ai` and `@ai-sdk/openai`) with strict structured output. Use a model supporting strict JSON Schema on the Responses API. Keep credentials out of source control and the iPhone. When either variable is absent the endpoint returns 503. Enabling this allows all authenticated household users to incur API charges. Each user can send ten requests per minute per process.
 
 POST /v1/chat takes a message (1–1200 characters) and an optional history of up to six user/assistant turns with role and text. Each call sends these and a current device snapshot including IDs, room and device names and states to OpenAI with store set to false. No API calls occur just from opening the sheet. The gateway does not persist transcripts. Review provider data policies before enabling.
 

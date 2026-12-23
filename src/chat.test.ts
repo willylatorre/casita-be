@@ -17,8 +17,8 @@ function fixture(actions: unknown[], status = 200) {
     transport: async (_url, init) => {
       requests.push(String(init?.body));
       const text = JSON.stringify({ answer: "Preview", actions });
-      return Response.json({ status: "completed", output: [{ type: "message",
-        content: [{ type: "output_text", text }] }] }, { status });
+      return Response.json({ status: "completed", usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 }, output: [{ type: "message", id: "msg_test", role: "assistant",
+        content: [{ type: "output_text", text, annotations: [] }] }] }, { status });
     }
   } });
   const ask = (message = "Dim the floor lamp and turn off the desk lamp") =>
