@@ -46,7 +46,7 @@ export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, 
     const id = c.req.param("id");
     const rawHours = c.req.query("hours") ?? "24";
     const hours = Number(rawHours);
-    if (!/^sensor\\.[a-z0-9_]+$/.test(id) || !/^\\d{1,3}$/.test(rawHours) || !Number.isInteger(hours) || hours < 1 || hours > 168) {
+    if (!/^sensor\.[a-z0-9_]+$/.test(id) || !/^\d{1,3}$/.test(rawHours) || !Number.isInteger(hours) || hours < 1 || hours > 168) {
       return c.json({ error: "Invalid sensor id or hours" }, 400);
     }
     if (!options.history) return c.json({ error: "History disabled" }, 503);

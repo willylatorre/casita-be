@@ -76,7 +76,9 @@ test("history and readiness handle outages without inventing measurements", asyn
     assert.equal(status.gatewayId,"home-pi");
     assert.equal(status.deviceService,"ready");
     assert.equal(status.history.storageOk,true);
-    const result = await (await app.request("/v1/history/sensor.bedroom_temperature?hours=2",auth)).json();
+    const response = await app.request("/v1/history/sensor.bedroom_temperature?hours=2",auth);
+    assert.equal(response.status, 200);
+    const result = await response.json();
     assert.equal(result.readings.length,1);
     for (const path of ["/v1/history/light.bedroom","/v1/history/sensor.bedroom_temperature?hours=169","/v1/history/sensor.bedroom_temperature?hours=1.5"]) {
       assert.equal((await app.request(path,auth)).status,400);
