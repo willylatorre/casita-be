@@ -12,4 +12,7 @@ if (mode === "home-assistant" && (!url || !haToken)) throw new Error("HA_URL and
 const adapter = mode === "home-assistant" ? new HomeAssistantAdapter(url!, haToken!, switchIds) : new MockAdapter();
 const port = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
-serve({ fetch: createApp(adapter, token).fetch, port, hostname: process.env.HOST ?? "127.0.0.1" });
+const app = createApp(adapter, token);
+if (adapter instanceof HomeAssistantAdapter) adapter.start();
+const server = serve({ fetch: app.fetch, port, hostname: process.env.HOST ?? "127.0.0.1" });
+server.on("close", () => { if (adapter instanceof HomeAssistantAdapter) adapter.stop(); });

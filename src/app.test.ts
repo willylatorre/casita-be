@@ -47,3 +47,25 @@ test("stream sends an authenticated initial snapshot", async () => {
     assert.doesNotMatch(text, /light.bedroom/);
   } finally { await reader.cancel(); }
 });
+
+test("publishes mock state changes without waiting for a polling interval", {timeout: 2000}, async () => {
+  const app = createApp(new MockAdapter(), token, 60000);
+  const response = await app.request("/v1/events?kind=light", {headers});
+  const reader = response.body!.getReader();
+  try {
+    const initial = new TextDecoder().decode((await reader.read()).value);
+    assert.match(initial, /event: devices/);
+    await app.request("/v1/devices/light.bedroom/control", {method:"POST",headers,body:JSON.stringify({on:true,brightness:81})});
+    const next = new TextDecoder().decode((await reader.read()).value);
+    assert.match(next, /event: devices/);
+    assert.match(next, /"brightness":81/);
+  } finally { await reader.cancel(); }
+});
+test("exposes the OpenAPI contract", async () => {
+  const app = createApp(new MockAdapter(), token);
+  const result = await app.request("/openapi.json");
+  assert.equal(result.status, 200);
+  const spec = await result.json();
+  assert.equal(spec.openapi, "3.1.0");
+  assert.ok(spec.paths["/v1/events"].get.responses["200"].content["text/event-stream"]);
+});

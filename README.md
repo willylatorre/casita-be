@@ -12,7 +12,7 @@ flowchart LR
         subgraph Pi["Raspberry Pi 5 - planned installation"]
             API["Casita gateway<br/>Hono / TypeScript"]
             HA["Home Assistant"]
-            API <-->|REST API| HA
+            API <-->|REST commands + WebSocket states| HA
         end
         Hue["Philips Hue bridge and lights"] <-->|LAN| HA
         Kasa["TP-Link Kasa plugs"] <-->|LAN| HA
@@ -47,22 +47,24 @@ sequenceDiagram
     participant API as Casita gateway
     participant HA as Home Assistant
     participant Light as Hue light
+    API->>HA: Authenticate WebSocket
+    API->>HA: subscribe_events state_changed
+    API->>HA: get_states
+    HA-->>API: Initial snapshot
     App->>API: GET /v1/devices?kind=all
-    API->>HA: GET /api/states
-    HA-->>API: Entity states
-    API-->>App: Normalized devices
+    API-->>App: Cached normalized devices
+    App->>API: GET /v1/events?kind=all
+    API-->>App: Initial snapshot
     App->>API: POST /v1/devices/:id/control
-    API->>HA: Validate target and call light service
+    API->>HA: REST light service
     HA->>Light: Set light state
     HA-->>API: Service response
     API-->>App: accepted: true
     Note over App,API: Accepted is not physical confirmation
-    App->>API: GET /v1/events?kind=all
-    loop Poll every 5 seconds per connected client
-        API->>HA: GET /api/states
-        HA-->>API: Latest states
-        API-->>App: Changed snapshot or heartbeat
-    end
+    Light-->>HA: State changes
+    HA-->>API: WebSocket state_changed
+    API-->>App: Updated SSE snapshot
+    Note over API,HA: Reconnect with backoff and fresh snapshot after disconnect
 ```
 
 ### Hardware and placement
@@ -107,15 +109,19 @@ Never commit tokens. Use HTTPS or an encrypted private tunnel for remote access.
 
 ## API
 
+Machine-readable OpenAPI 3.1: GET /openapi.json (no credentials required). The specification is defined in src/openapi.ts.
+
 All v1 endpoints require Authorization: Bearer <CASITA_TOKEN>.
 
 - GET /health (unauthenticated liveness)
 - GET /v1/devices?kind=all (default kind=light for compatibility with the initial iOS prototype; other filters: switch, temperature, humidity)
 - POST /v1/devices/:id/control with JSON {"on":true,"brightness":70} (brightness optional for lights only; sensors are read-only)
-- GET /v1/events?kind=all (server-sent events; default all). Sends an initial devices snapshot and subsequent changed snapshots, heartbeat when unchanged, gateway_error when unavailable. Polls every five seconds per connected client; reconnect to obtain a fresh snapshot. No event replay.
+- GET /v1/events?kind=all (server-sent events; default all). Sends an initial devices snapshot and subsequent changed snapshots, heartbeat when unchanged, gateway_error when unavailable. Uses a single authenticated Home Assistant WebSocket subscription per gateway (mock mode emits changes in memory). Sends heartbeat every 15 seconds of inactivity. Reconnect to obtain a fresh snapshot. No event replay.
+
+The gateway subscribes before requesting the initial state snapshot, buffers concurrent changes, and invalidates its cache on disconnect. It reconnects with exponential backoff (1–30 seconds), reauthenticates, and resynchronizes. Application-level ping/pong detects silent disconnects. GET /v1/devices returns 502 until the cache is synchronized; SSE sends gateway_error and recovers with a fresh snapshot. REST commands still use the Home Assistant service API.
 
 Device IDs are Home Assistant entity IDs. Temperature units are preserved from Home Assistant. An accepted command is not confirmation of the physical state; refresh or wait for the next snapshot.
 
 ## Scope
 
-This is a single-household gateway prototype, not yet a separate cloud relay. Shared bearer-token auth is temporary; individual users, secure remote gateway synchronization, persistent history, local automation, push-based HA subscriptions and additional adapters are future milestones. The existing iOS prototype still uses the light-only API. No deployment or real-device verification has been performed.
+This is a single-household gateway prototype, not yet a separate cloud relay. Shared bearer-token auth is temporary; individual users, secure remote gateway synchronization, persistent history, local automation, additional adapters are future milestones. The existing iOS prototype still uses the light-only API. No deployment or real-device verification has been performed.

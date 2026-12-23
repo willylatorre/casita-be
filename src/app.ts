@@ -2,16 +2,18 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { openapi } from "./openapi.js";
 import type { Adapter, Device } from "./devices.js";
 const command = z.object({ on: z.boolean(), brightness: z.number().int().min(1).max(100).optional() }).strict();
 const kind = z.enum(["all", "light", "switch", "temperature", "humidity"]);
 function select(devices: Device[], filter: z.infer<typeof kind>) {
   return devices.filter(d => filter === "all" || d.kind === filter).sort((a, b) => a.id.localeCompare(b.id));
 }
-export function createApp(adapter: Adapter, token: string, pollMs = 5000) {
+export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000) {
   if (token.length < 24) throw new Error("CASITA_TOKEN must contain at least 24 characters");
   const app = new Hono();
   app.get("/health", c => c.json({ status: "ok" }));
+  app.get("/openapi.json", c => c.json(openapi));
   app.use("/v1/*", async (c, next) => {
     const actual = Buffer.from(c.req.header("Authorization") ?? "");
     const expected = Buffer.from("Bearer " + token);
@@ -31,22 +33,50 @@ export function createApp(adapter: Adapter, token: string, pollMs = 5000) {
     c.header("X-Accel-Buffering", "no");
     return streamSSE(c, async stream => {
       let previous: string | undefined;
-      while (!stream.aborted) {
-        let data: string;
-        let event: string;
-        try {
-          data = JSON.stringify({ devices: select(await adapter.list(), filter.data) });
-          event = data === previous ? "heartbeat" : "devices";
-          previous = data;
-          if (event === "heartbeat") data = "{}";
-        } catch {
-          previous = undefined;
-          event = "gateway_error";
-          data = JSON.stringify({ error: "Device service unavailable" });
+      let previousEvent: string | undefined;
+      let dirty = true;
+      let wake: (() => void) | undefined;
+      const unsubscribe = adapter.subscribe(() => { dirty = true; wake?.(); });
+      stream.onAbort(() => { unsubscribe(); wake?.(); });
+      try {
+        while (!stream.aborted) {
+          if (!dirty) {
+            await new Promise<void>(resolve => {
+              const timer = setTimeout(() => { wake = undefined; resolve(); }, heartbeatMs);
+              wake = () => { clearTimeout(timer); wake = undefined; resolve(); };
+              if (dirty || stream.aborted) wake();
+            });
+          }
+          if (stream.aborted) break;
+          const changed = dirty;
+          dirty = false;
+          let event = "heartbeat";
+          let data = "{}";
+          if (changed) {
+            let snapshot: string;
+            let snapshotEvent: string;
+            try {
+              snapshot = JSON.stringify({ devices: select(await adapter.list(), filter.data) });
+              snapshotEvent = "devices";
+            } catch {
+              snapshot = JSON.stringify({ error: "Device service unavailable" });
+              snapshotEvent = "gateway_error";
+            }
+            if (snapshot !== previous || snapshotEvent !== previousEvent) {
+              event = snapshotEvent;
+              data = snapshot;
+              previous = snapshot;
+              previousEvent = snapshotEvent;
+            } else {
+              // An unrelated or duplicate state change is not a heartbeat.
+              continue;
+            }
+          }
+          if (!stream.aborted) await stream.writeSSE({ event, data });
         }
-        if (stream.aborted) break;
-        await stream.writeSSE({ event, data });
-        await stream.sleep(pollMs);
+      } finally {
+        unsubscribe();
+        wake?.();
       }
     });
   });

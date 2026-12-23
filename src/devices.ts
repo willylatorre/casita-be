@@ -1,3 +1,5 @@
+import { HAStateFeed } from "./ha-feed.js";
+
 export type DeviceKind = "light" | "switch" | "temperature" | "humidity";
 type BaseDevice = { id: string; name: string; available: boolean };
 export type Light = BaseDevice & { kind: "light"; on: boolean; brightness: number | null };
@@ -7,10 +9,16 @@ export type Device = Light | Switch | Sensor;
 export type Command = { on: boolean; brightness?: number };
 export interface Adapter {
   list(): Promise<Device[]>;
+  subscribe(listener: () => void): () => void;
   control(id: string, command: Command): Promise<void>;
 }
 
 export class MockAdapter implements Adapter {
+  private listeners = new Set<() => void>();
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
   private devices: Device[] = [
     { id: "light.living_room", name: "Living room", kind: "light", available: true, on: true, brightness: 65 },
     { id: "light.bedroom", name: "Bedroom", kind: "light", available: true, on: false, brightness: 40 },
@@ -27,11 +35,12 @@ export class MockAdapter implements Adapter {
     if (!device.available || (device.kind === "switch" && command.brightness !== undefined)) throw new Error("Unsupported command");
     device.on = command.on;
     if (device.kind === "light" && command.on && command.brightness !== undefined) device.brightness = command.brightness;
+    for (const listener of this.listeners) listener();
   }
 }
 
-type HAState = {
-  entity_id: string; state: string;
+export type HAState = {
+  entity_id: string; state: string; last_updated?: string;
   attributes: { friendly_name?: string; brightness?: number; device_class?: string; unit_of_measurement?: string };
 };
 export function normalizeState(s: HAState, switchIds: ReadonlySet<string>): Device | null {
@@ -55,11 +64,16 @@ export function normalizeState(s: HAState, switchIds: ReadonlySet<string>): Devi
 export class HomeAssistantAdapter implements Adapter {
   private readonly baseURL: URL;
   private readonly switchIds: ReadonlySet<string>;
-  constructor(url: string, private token: string, switchIds: Iterable<string> = [], private fetcher: typeof fetch = fetch) {
+  private readonly feed: HAStateFeed;
+  constructor(url: string, private token: string, switchIds: Iterable<string> = [], private fetcher: typeof fetch = fetch, feed?: HAStateFeed) {
     this.baseURL = new URL(url);
     if (!["http:", "https:"].includes(this.baseURL.protocol) || this.baseURL.username || this.baseURL.password) throw new Error("Invalid HA_URL");
     this.switchIds = new Set(switchIds);
+    this.feed = feed ?? new HAStateFeed(this.baseURL, token);
   }
+  start() { this.feed.start(); }
+  stop() { this.feed.stop(); }
+  subscribe(listener: () => void) { return this.feed.subscribe(listener); }
   private async request(path: string, body?: object) {
     const response = await this.fetcher(new URL(path, this.baseURL), {
       method: body ? "POST" : "GET",
@@ -71,7 +85,7 @@ export class HomeAssistantAdapter implements Adapter {
     return response.json();
   }
   async list(): Promise<Device[]> {
-    const states = await this.request("/api/states") as HAState[];
+    const states = this.feed.snapshot();
     return states.map(s => normalizeState(s, this.switchIds)).filter((d): d is Device => d !== null);
   }
   async control(id: string, command: Command) {
