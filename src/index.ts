@@ -30,7 +30,9 @@ const runtime = () => ({
   eventLoopP95Ms: eventLoop.count ? eventLoop.percentile(95) / 1e6 : null,
   eventLoopMaxMs: eventLoop.count ? eventLoop.max / 1e6 : null
 });
-const app = createApp(adapter, token, 15000, { usersJson: process.env.CASITA_USERS_JSON, gatewayId, history, mode, runtime, home, automations });
+const chat = process.env.OPENAI_API_KEY && process.env.OPENAI_MODEL
+  ? { key: process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL } : undefined;
+const app = createApp(adapter, token, 15000, { chat, usersJson: process.env.CASITA_USERS_JSON, gatewayId, history, mode, runtime, home, automations });
 eventLoop.enable();
 if (adapter instanceof HomeAssistantAdapter) adapter.start();
 history?.start(adapter);

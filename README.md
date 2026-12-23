@@ -21,6 +21,7 @@ flowchart LR
     end
     Phone["iPhones<br/>Casita SwiftUI + Tailscale"] <-->|Private HTTPS via Tailscale Serve| API
     Cloud["Hetzner CX42<br/>Optional readiness monitor"] -.->|Private HTTPS| API
+    API -.->|Optional chat requests| AI["OpenAI Responses API"]
     API --> History[("Local SQLite history")]
 ```
 
@@ -140,3 +141,11 @@ This is a single-household gateway prototype, not a public cloud relay. Househol
 ## Virtual home (Phase 4)
 
 Run without hardware using DEVICE_MODE=simulator. The legacy mock mode remains unchanged. See [simulator guide](docs/simulator.md) for the capability catalog, scenarios, history and automations. Real mode continues to expose only the existing verified API domains; simulator actions never reach Home Assistant.
+
+## Optional chat
+
+Set OPENAI_API_KEY and OPENAI_MODEL in the gateway process environment and restart. Use a model supporting strict JSON Schema on the Responses API. Keep credentials out of source control and the iPhone. When either variable is absent the endpoint returns 503. Enabling this allows all authenticated household users to incur API charges. Each user can send ten requests per minute per process.
+
+POST /v1/chat takes a message (1–1200 characters) and an optional history of up to six user/assistant turns with role and text. Each call sends these and a current device snapshot including IDs, room and device names and states to OpenAI with store set to false. No API calls occur just from opening the sheet. The gateway does not persist transcripts. Review provider data policies before enabling.
+
+The response contains answer and actions. A plan can propose up to eight light or switch power changes, with optional brightness for dimmable lights. Proposals never execute inside chat. After explicit review the app submits individual requests to the existing control endpoint. These are sequential and can partially succeed. No schedules, appliance start commands or direct Home Assistant service calls are exposed through the model.

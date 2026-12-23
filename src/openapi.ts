@@ -1,3 +1,4 @@
+import { chatRequest, chatReply } from "./chat.js";
 import { z } from "zod";
 import { deviceKinds } from "./devices.js";
 import { actionSchema, scenarioSchema } from "./simulator.js";
@@ -29,6 +30,15 @@ export const openapi = {
   info: { title: "Casita Gateway API", version: "0.4.0", description: "Local-first device control and state synchronization." },
   security: [{ bearerAuth: [] }],
   paths: {
+    "/v1/chat": { post: {
+      summary: "Ask a question or preview device changes without executing them",
+      requestBody: { required: true, content: json(z.toJSONSchema(chatRequest)) },
+      responses: {
+        "200": response("Answer and proposed controls", z.toJSONSchema(chatReply)),
+        "400": error("Invalid request"), "401": error("Unauthorized"), "413": { description: "Payload too large" },
+        "429": error("Rate limited"), "502": error("Invalid response or service unavailable"), "503": error("Disabled")
+      }
+    } },
     "/v1/home": {get:{summary:"Rooms and capability catalog with household metadata and per-user favorites",responses:{
       "200":response("Home", {type:"object",required:["rooms","devices"],properties:{
         rooms:{type:"array",items:{type:"object",required:["id","name"],properties:{id:{type:"string"},name:{type:"string"}}}},

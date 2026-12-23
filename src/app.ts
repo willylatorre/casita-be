@@ -1,3 +1,5 @@
+import { chatRequest, propose, type ChatOptions } from "./chat.js";
+import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { createAuthenticator } from "./auth.js";
@@ -13,7 +15,7 @@ const kind = z.enum(["all", ...deviceKinds]);
 function select(devices: Device[], filter: z.infer<typeof kind>) {
   return devices.filter(d => filter === "all" || d.kind === filter).sort((a, b) => a.id.localeCompare(b.id));
 }
-type AppOptions = { home?: HomeStore; automations?: AutomationEngine; usersJson?: string; gatewayId?: string; history?: SensorHistory; mode?: string; runtime?: () => { rssBytes: number; uptimeSeconds: number; eventLoopP95Ms: number | null; eventLoopMaxMs: number | null } };
+type AppOptions = { chat?: ChatOptions; home?: HomeStore; automations?: AutomationEngine; usersJson?: string; gatewayId?: string; history?: SensorHistory; mode?: string; runtime?: () => { rssBytes: number; uptimeSeconds: number; eventLoopP95Ms: number | null; eventLoopMaxMs: number | null } };
 export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, options: AppOptions = {}) {
   const authenticate = createAuthenticator(token, options.usersJson);
   const app = new Hono<{ Variables: { userId: string } }>();
@@ -25,6 +27,26 @@ export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, 
     c.set("userId", userId);
     c.header("Cache-Control", "no-store");
     await next();
+  });
+  const usage = new Map<string, { since: number; count: number }>();
+  app.post("/v1/chat", bodyLimit({ maxSize: 32768 }), async c => {
+    if (!options.chat || !options.home) return c.json({ error: "Chat is disabled on this gateway." }, 503);
+    const input = chatRequest.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: "Check your message length." }, 400);
+    const user = c.get("userId");
+    const now = Date.now();
+    let bucket = usage.get(user);
+    if (!bucket || now - bucket.since >= 60000) {
+      bucket = { since: now, count: 0 };
+      usage.set(user, bucket);
+    }
+    if (++bucket.count > 10) return c.json({ error: "Try again in a minute." }, 429);
+    const devices = options.home.catalog(await adapter.list(), user, options.mode !== "home-assistant");
+    try {
+      return c.json(await propose(options.chat, input.data, devices, options.home.rooms()));
+    } catch {
+      return c.json({ error: "Chat could not produce a valid reply. No commands sent." }, 502);
+    }
   });
   app.get("/ready", async c => {
     c.header("Cache-Control", "no-store");
