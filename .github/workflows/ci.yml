@@ -33,6 +33,9 @@ jobs:
           docker compose restart gateway
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 --max-time 5 http://127.0.0.1:3000/ready
           curl --fail --silent --show-error -H "Authorization: Bearer $CASITA_TOKEN" http://127.0.0.1:3000/v1/history/sensor.bedroom_temperature | node -e 'let body="";process.stdin.on("data",c=>body+=c);process.stdin.on("end",()=>{if(JSON.parse(body).readings.length<1)process.exit(1)})'
+          DEVICE_MODE=simulator docker compose up -d --force-recreate --wait gateway
+          curl --fail --silent --show-error -H "Authorization: Bearer $CASITA_TOKEN" http://127.0.0.1:3000/v1/home | node -e 'let body="";process.stdin.on("data",c=>body+=c);process.stdin.on("end",()=>{const home=JSON.parse(body);if(home.devices.length!==15||!home.devices.every(d=>d.simulated))process.exit(1)})'
+          curl --fail --silent --show-error -X POST -H "Authorization: Bearer $CASITA_TOKEN" http://127.0.0.1:3000/v1/simulator/seed-history
       - name: Build and smoke-test Docker image
         run: |
           docker build -t casita-be:ci .

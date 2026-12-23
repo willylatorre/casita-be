@@ -15,6 +15,7 @@ services:
       HA_TOKEN: ${HA_TOKEN:-}
       HA_SWITCH_IDS: ${HA_SWITCH_IDS:-}
       HISTORY_DB: /app/data/history.sqlite
+      HOME_DB: /app/data/home.sqlite
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

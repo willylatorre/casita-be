@@ -136,3 +136,7 @@ This is a single-household gateway prototype, not a public cloud relay. Househol
 
 - Midea 10,000 BTU U-shaped window inverter AC, purchased July 2026 (2026 product version, SmartHome app). Exact model number and compatible HA integration to confirm in summer; no AC commands implemented.
 - Blink doorbell, Petcube 360, Apple TV, LG TV and Samsung laundry: pending integration research and testing.
+
+## Virtual home (Phase 4)
+
+Run without hardware using DEVICE_MODE=simulator. The legacy mock mode remains unchanged. See [simulator guide](docs/simulator.md) for the capability catalog, scenarios, history and automations. Real mode continues to expose only the existing verified API domains; simulator actions never reach Home Assistant.

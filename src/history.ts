@@ -28,24 +28,28 @@ export class SensorHistory {
       CREATE INDEX IF NOT EXISTS readings_at ON readings(at);`);
   }
   record(devices: Device[], now = Date.now()) {
-    const started = performance.now();
-    const at = Math.floor(now / minute) * minute;
-    const insert = this.db.prepare("INSERT OR IGNORE INTO readings (id, at, kind, value, unit) VALUES (?, ?, ?, ?, ?)");
+    this.recordSeries([{devices,at:now}],now);
+  }
+  recordSeries(samples: {devices:Device[];at:number}[], now=Date.now()) {
+    if(samples.length>1000)throw new Error("Too many history samples");
+    const started=performance.now();
+    const insert=this.db.prepare("INSERT OR IGNORE INTO readings (id, at, kind, value, unit) VALUES (?, ?, ?, ?, ?)");
     this.db.exec("BEGIN");
     try {
-      for (const d of devices) {
-        if ((d.kind === "temperature" || d.kind === "humidity") && d.available && d.value !== null && Number.isFinite(d.value)) {
-          insert.run(d.id, at, d.kind, d.value, d.unit);
+      for(const sample of samples){
+        const at=Math.floor(sample.at/minute)*minute;
+        for(const d of sample.devices){
+          if((d.kind==="temperature"||d.kind==="humidity")&&d.available&&d.value!==null&&Number.isFinite(d.value)){
+            insert.run(d.id,at,d.kind,d.value,d.unit);
+          }
         }
       }
-      this.db.prepare("DELETE FROM readings WHERE at < ?").run(now - retentionMs);
+      this.db.prepare("DELETE FROM readings WHERE at < ?").run(now-retentionMs);
       this.db.exec("COMMIT");
-    } catch (error) {
+    } catch(error) {
       this.db.exec("ROLLBACK");
       throw error;
-    } finally {
-      this.lastWriteMs = performance.now() - started;
-    }
+    } finally {this.lastWriteMs=performance.now()-started;}
   }
   query(id: string, hours: number, now = Date.now(), bucket: HistoryBucket = "raw"): Reading[] {
     if (!Number.isInteger(hours) || hours < 1 || hours > 168) throw new Error("Invalid history interval");

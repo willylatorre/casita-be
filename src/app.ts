@@ -4,13 +4,16 @@ import { createAuthenticator } from "./auth.js";
 import type { SensorHistory } from "./history.js";
 import { z } from "zod";
 import { openapi } from "./openapi.js";
-import type { Adapter, Device } from "./devices.js";
+import { deviceKinds, type Adapter, type Device } from "./devices.js";
+import { HomeStore, roomId, roomSchema, preferenceSchema } from "./home.js";
+import { SimulatorAdapter, actionSchema, scenarioSchema, SimulationError } from "./simulator.js";
+import { AutomationEngine, ruleSchema } from "./automations.js";
 const command = z.object({ on: z.boolean(), brightness: z.number().int().min(1).max(100).optional() }).strict();
-const kind = z.enum(["all", "light", "switch", "temperature", "humidity"]);
+const kind = z.enum(["all", ...deviceKinds]);
 function select(devices: Device[], filter: z.infer<typeof kind>) {
   return devices.filter(d => filter === "all" || d.kind === filter).sort((a, b) => a.id.localeCompare(b.id));
 }
-type AppOptions = { usersJson?: string; gatewayId?: string; history?: SensorHistory; mode?: string; runtime?: () => { rssBytes: number; uptimeSeconds: number; eventLoopP95Ms: number | null; eventLoopMaxMs: number | null } };
+type AppOptions = { home?: HomeStore; automations?: AutomationEngine; usersJson?: string; gatewayId?: string; history?: SensorHistory; mode?: string; runtime?: () => { rssBytes: number; uptimeSeconds: number; eventLoopP95Ms: number | null; eventLoopMaxMs: number | null } };
 export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, options: AppOptions = {}) {
   const authenticate = createAuthenticator(token, options.usersJson);
   const app = new Hono<{ Variables: { userId: string } }>();
@@ -53,6 +56,75 @@ export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, 
     }
     if (!options.history) return c.json({ error: "History disabled" }, 503);
     return c.json({ id, readings: options.history.query(id, hours, Date.now(), bucket.data) });
+  });
+  app.get("/v1/home", async c => {
+    if (!options.home) return c.json({error:"Home registry disabled"},503);
+    return c.json({rooms:options.home.rooms(),devices:options.home.catalog(await adapter.list(),c.get("userId"),options.mode !== "home-assistant")});
+  });
+  app.put("/v1/rooms/:id",async c=>{
+    if(!options.home)return c.json({error:"Home registry disabled"},503);
+    const id=roomId.safeParse(c.req.param("id"));
+    const body=roomSchema.safeParse(await c.req.json().catch(()=>null));
+    if(!id.success||!body.success)return c.json({error:"Invalid room"},400);
+    options.home.putRoom(id.data,body.data.name);
+    return c.json({id:id.data,name:body.data.name});
+  });
+  app.patch("/v1/devices/:id/preferences",async c=>{
+    if(!options.home)return c.json({error:"Home registry disabled"},503);
+    const id=c.req.param("id");
+    const body=preferenceSchema.safeParse(await c.req.json().catch(()=>null));
+    if(!body.success)return c.json({error:"Invalid preferences"},400);
+    if(!(await adapter.list()).some(d=>d.id===id))return c.json({error:"Device not found"},404);
+    if(!options.home.patch(id,c.get("userId"),body.data))return c.json({error:"Unknown room"},422);
+    return c.json({accepted:true});
+  });
+  app.post("/v1/devices/:id/action",async c=>{
+    if(!(adapter instanceof SimulatorAdapter))return c.json({error:"Simulation only"},403);
+    const parsed=actionSchema.safeParse(await c.req.json().catch(()=>null));
+    if(!parsed.success)return c.json({error:"Invalid action"},400);
+    try{await adapter.action(c.req.param("id"),parsed.data);return c.json({accepted:true});}
+    catch(e){if(e instanceof SimulationError)return c.json({error:e.message},e.status);throw e;}
+  });
+  app.post("/v1/simulator/scenario",async c=>{
+    if(!(adapter instanceof SimulatorAdapter))return c.json({error:"Simulation only"},403);
+    const parsed=scenarioSchema.safeParse(await c.req.json().catch(()=>null));
+    if(!parsed.success)return c.json({error:"Invalid scenario"},400);
+    try{adapter.scenario(parsed.data);await options.automations?.tick();return c.json({accepted:true});}
+    catch(e){if(e instanceof SimulationError)return c.json({error:e.message},e.status);throw e;}
+  });
+  app.post("/v1/simulator/seed-history",async c=>{
+    if(!(adapter instanceof SimulatorAdapter))return c.json({error:"Simulation only"},403);
+    if(!options.history)return c.json({error:"History disabled"},503);
+    const devices=await adapter.list();
+    const now=Math.floor(Date.now()/60000)*60000;
+    // Bounded fixture: 96 quarter-hour samples; no real gateway can enter this branch.
+    const samples: {devices:Device[];at:number}[]=[];
+    for(let i=96;i>=1;i--){
+      const sample=devices.filter(d=>d.kind==="temperature"||d.kind==="humidity").map((d,index)=>{
+        if((d.kind==="temperature"||d.kind==="humidity")&&d.value!==null)
+          return {...d,value:Math.round((d.value+Math.sin(i/8+index)* (d.kind==="humidity"?3:1.5))*10)/10};
+        return d;
+      });
+      samples.push({devices:sample,at:now-i*900000});
+    }
+    options.history.recordSeries(samples,now);
+    return c.json({accepted:true});
+  });
+  app.get("/v1/automations",c=>{
+    if(!(adapter instanceof SimulatorAdapter)||!options.automations)return c.json({error:"Simulation only"},403);
+    return c.json({automations:options.automations.list()});
+  });
+  app.put("/v1/automations/:id",async c=>{
+    if(!(adapter instanceof SimulatorAdapter)||!options.automations)return c.json({error:"Simulation only"},403);
+    const id=roomId.safeParse(c.req.param("id"));
+    const parsed=ruleSchema.safeParse(await c.req.json().catch(()=>null));
+    if(!id.success||!parsed.success)return c.json({error:"Invalid automation"},400);
+    if(!await options.automations.put(id.data,parsed.data))return c.json({error:"Unsupported trigger or action, or automation limit reached"},422);
+    return c.json({accepted:true});
+  });
+  app.delete("/v1/automations/:id",c=>{
+    if(!(adapter instanceof SimulatorAdapter)||!options.automations)return c.json({error:"Simulation only"},403);
+    return options.automations.delete(c.req.param("id"))?c.json({accepted:true}):c.json({error:"Not found"},404);
   });
   app.get("/v1/devices", async c => {
     // Keep the initial iOS prototype compatible; opt into the full registry.

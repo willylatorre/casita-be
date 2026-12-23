@@ -1,21 +1,49 @@
+import { z } from "zod";
+import { deviceKinds } from "./devices.js";
+import { actionSchema, scenarioSchema } from "./simulator.js";
+import { roomSchema, preferenceSchema } from "./home.js";
+import { ruleSchema } from "./automations.js";
 const ref = (name: string) => ({ $ref: "#/components/schemas/" + name });
 const json = (schema: object) => ({ "application/json": { schema } });
 const response = (description: string, schema: object) => ({ description, content: json(schema) });
 const error = (description: string) => response(description, ref("Error"));
 const filter = (defaultKind: string) => ({
   name: "kind", in: "query", required: false,
-  schema: { type: "string", enum: ["all", "light", "switch", "temperature", "humidity"], default: defaultKind }
+  schema: { type: "string", enum: ["all", ...deviceKinds], default: defaultKind }
 });
 const base = { id: { type: "string" }, name: { type: "string" }, available: { type: "boolean" } };
 const device = (kind: string[], fields: object, required: string[]) => ({
   type: "object", required: ["id", "name", "available", "kind", ...required],
   properties: { ...base, kind: { type: "string", enum: kind }, ...fields }
 });
+const deviceRefs = ["Light","Switch","Sensor","Battery","Media","Climate","Laundry","Doorbell","Camera"].map(ref);
+const idParam = [{name:"id",in:"path",required:true,schema:{type:"string"}}];
+const accepted = response("Accepted", {type:"object",required:["accepted"],properties:{accepted:{const:true}}});
+const mutation = (summary:string, schema?:z.ZodType, pathId=false, simulation=false) => ({
+  summary, ...(pathId?{parameters:idParam}:{}), ...(schema?{requestBody:{required:true,content:json(z.toJSONSchema(schema))}}:{}),
+  responses: {"200":accepted,"400":error("Invalid input"),"401":error("Unauthorized"),...(simulation?{"403":error("Simulation only")}:{}),
+    "404":error("Not found"),"409":error("Unavailable"),"422":error("Unsupported input"),"502":error("Gateway unavailable"),"503":error("Service disabled or disconnected")}
+});
 export const openapi = {
   openapi: "3.1.0",
-  info: { title: "Casita Gateway API", version: "0.3.0", description: "Local-first device control and state synchronization." },
+  info: { title: "Casita Gateway API", version: "0.4.0", description: "Local-first device control and state synchronization." },
   security: [{ bearerAuth: [] }],
   paths: {
+    "/v1/home": {get:{summary:"Rooms and capability catalog with household metadata and per-user favorites",responses:{
+      "200":response("Home", {type:"object",required:["rooms","devices"],properties:{
+        rooms:{type:"array",items:{type:"object",required:["id","name"],properties:{id:{type:"string"},name:{type:"string"}}}},
+        devices:{type:"array",items:{allOf:[{oneOf:deviceRefs},{type:"object",required:["displayName","roomId","favorite","capabilities","simulated"],properties:{
+          displayName:{type:"string"},roomId:{type:["string","null"]},favorite:{type:"boolean"},capabilities:{type:"array",items:{type:"string"}},simulated:{type:"boolean"}
+        }}]}}
+      }}),"401":error("Unauthorized"),"502":error("Gateway unavailable"),"503":error("Disabled")
+    }}},
+    "/v1/rooms/{id}":{put:{...mutation("Create or rename a room",roomSchema,true),responses:{"200":response("Room",{type:"object",required:["id","name"],properties:{id:{type:"string"},name:{type:"string"}}}),"400":error("Invalid room"),"401":error("Unauthorized"),"502":error("Storage unavailable"),"503":error("Disabled")}}},
+    "/v1/devices/{id}/preferences":{patch:mutation("Set shared device name/room and per-user favorite",preferenceSchema,true)},
+    "/v1/devices/{id}/action":{post:mutation("Perform a simulated device capability",actionSchema,true,true)},
+    "/v1/simulator/scenario":{post:mutation("Inject a simulated state event",scenarioSchema,false,true)},
+    "/v1/simulator/seed-history":{post:mutation("Seed 24h of synthetic quarter-hour readings",undefined,false,true)},
+    "/v1/automations":{get:{summary:"List in-memory simulation rules and last outcomes",responses:{"200":response("Rules",{type:"object",required:["automations"],properties:{automations:{type:"array",items:{...z.toJSONSchema(ruleSchema.extend({id:z.string(),lastRunAt:z.number().int().nullable(),outcome:z.enum(["accepted","failed"]).nullable()}))}}}}),"401":error("Unauthorized"),"403":error("Simulation only")}}},
+    "/v1/automations/{id}":{put:mutation("Create or replace a simulation rule",ruleSchema,true,true),delete:mutation("Delete a simulation rule",undefined,true,true)},
     "/ready": { get: { security: [], summary: "Gateway readiness", responses: {
       "200": response("Ready", { type: "object", properties: { status: { const: "ready" } } }),
       "503": response("Unavailable", { type: "object", properties: { status: { const: "unavailable" } } })
@@ -25,7 +53,7 @@ export const openapi = {
     } } },
     "/v1/status": { get: { summary: "Gateway and history status", responses: {
       "200": response("Status", { type: "object", required: ["gatewayId", "mode", "deviceService", "history"], properties: {
-        gatewayId: { type: "string" }, mode: { type: "string", enum: ["mock", "home-assistant"] },
+        gatewayId: { type: "string" }, mode: { type: "string", enum: ["mock", "home-assistant", "simulator"] },
         deviceService: { type: "string", enum: ["ready", "unavailable"] },
         runtime: { type: "object", properties: { rssBytes: { type: "integer" }, uptimeSeconds: { type: "number" },
           eventLoopP95Ms: { type: ["number", "null"], description: "Since startup, 20ms sampling resolution" }, eventLoopMaxMs: { type: ["number", "null"] } } },
@@ -82,10 +110,16 @@ export const openapi = {
     securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } },
     schemas: {
       Error: { type: "object", required: ["error"], properties: { error: { type: "string" } } },
-      Light: device(["light"], { on: { type: "boolean" }, brightness: { type: ["integer", "null"], minimum: 0, maximum: 100 } }, ["on", "brightness"]),
+      Light: device(["light"], { on: { type: "boolean" }, brightness: { type: ["integer", "null"], minimum: 0, maximum: 100 }, color: {type:"string",pattern:"^#[0-9a-fA-F]{6}$"} }, ["on", "brightness"]),
       Switch: device(["switch"], { on: { type: "boolean" } }, ["on"]),
       Sensor: device(["temperature", "humidity"], { value: { type: ["number", "null"] }, unit: { type: ["string", "null"] } }, ["value", "unit"]),
-      DeviceSnapshot: { type: "object", required: ["devices"], properties: { devices: { type: "array", items: { oneOf: [ref("Light"), ref("Switch"), ref("Sensor")] } } } },
+      Battery:device(["battery"],{value:{type:"number"},unit:{const:"%"}},["value","unit"]),
+      Media:device(["media"],{on:{type:"boolean"},playing:{type:"boolean"}},["on","playing"]),
+      Climate:device(["climate"],{on:{type:"boolean"},targetC:{type:"number"},mode:{enum:["cool","fan","dry"]},fan:{enum:["low","medium","high","auto"]}},["on","targetC","mode","fan"]),
+      Laundry:device(["laundry"],{status:{enum:["idle","running","finished"]},remainingMinutes:{type:"integer"}},["status","remainingMinutes"]),
+      Doorbell:device(["doorbell"],{motion:{type:"boolean"},lastRingAt:{type:["integer","null"]}},["motion","lastRingAt"]),
+      Camera:device(["camera"],{online:{type:"boolean"}},["online"]),
+      DeviceSnapshot: { type: "object", required: ["devices"], properties: { devices: { type: "array", items: { oneOf: deviceRefs } } } },
       Command: { type: "object", additionalProperties: false, required: ["on"], properties: {
         on: { type: "boolean" }, brightness: { type: "integer", minimum: 1, maximum: 100, description: "Only valid for lights when on is true." }
       } }

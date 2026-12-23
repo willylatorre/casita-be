@@ -1,11 +1,19 @@
 import { HAStateFeed, type FeedUpdate } from "./ha-feed.js";
 
-export type DeviceKind = "light" | "switch" | "temperature" | "humidity";
+export const deviceKinds = ["light", "switch", "temperature", "humidity", "battery", "media", "climate", "laundry", "doorbell", "camera"] as const;
+export type DeviceKind = typeof deviceKinds[number];
 type BaseDevice = { id: string; name: string; available: boolean };
-export type Light = BaseDevice & { kind: "light"; on: boolean; brightness: number | null };
+export type Light = BaseDevice & { kind: "light"; on: boolean; brightness: number | null; color?: string };
 export type Switch = BaseDevice & { kind: "switch"; on: boolean };
 export type Sensor = BaseDevice & { kind: "temperature" | "humidity"; value: number | null; unit: string | null };
-export type Device = Light | Switch | Sensor;
+export type VirtualDevice =
+  | (BaseDevice & { kind: "battery"; value: number; unit: "%" })
+  | (BaseDevice & { kind: "media"; on: boolean; playing: boolean })
+  | (BaseDevice & { kind: "climate"; on: boolean; targetC: number; mode: "cool" | "fan" | "dry"; fan: "low" | "medium" | "high" | "auto" })
+  | (BaseDevice & { kind: "laundry"; status: "idle" | "running" | "finished"; remainingMinutes: number })
+  | (BaseDevice & { kind: "doorbell"; motion: boolean; lastRingAt: number | null })
+  | (BaseDevice & { kind: "camera"; online: boolean });
+export type Device = Light | Switch | Sensor | VirtualDevice;
 export type Command = { on: boolean; brightness?: number };
 export interface Adapter {
   list(): Promise<Device[]>;
@@ -14,12 +22,12 @@ export interface Adapter {
 }
 
 export class MockAdapter implements Adapter {
-  private listeners = new Set<() => void>();
+  protected listeners = new Set<() => void>();
   subscribe(listener: () => void) {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   }
-  private devices: Device[] = [
+  protected devices: Device[] = [
     { id: "light.living_room", name: "Living room", kind: "light", available: true, on: true, brightness: 65 },
     { id: "light.bedroom", name: "Bedroom", kind: "light", available: true, on: false, brightness: 40 },
     { id: "switch.desk_lamp", name: "Desk lamp", kind: "switch", available: true, on: false },
@@ -35,8 +43,9 @@ export class MockAdapter implements Adapter {
     if (!device.available || (device.kind === "switch" && command.brightness !== undefined)) throw new Error("Unsupported command");
     device.on = command.on;
     if (device.kind === "light" && command.on && command.brightness !== undefined) device.brightness = command.brightness;
-    for (const listener of this.listeners) listener();
+    this.notify();
   }
+  protected notify() { for (const listener of this.listeners) listener(); }
 }
 
 export type HAState = {
