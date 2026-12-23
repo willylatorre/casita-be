@@ -10,7 +10,9 @@ function select(devices: Device[], filter: z.infer<typeof kind>) {
   return devices.filter(d => filter === "all" || d.kind === filter).sort((a, b) => a.id.localeCompare(b.id));
 }
 export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000) {
-  if (token.length < 24) throw new Error("CASITA_TOKEN must contain at least 24 characters");
+  if (token.length < 24 || token === "replace-with-a-long-random-secret") {
+    throw new Error("CASITA_TOKEN must be a non-placeholder secret of at least 24 characters");
+  }
   const app = new Hono();
   app.get("/health", c => c.json({ status: "ok" }));
   app.get("/openapi.json", c => c.json(openapi));

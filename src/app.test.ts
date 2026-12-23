@@ -69,3 +69,21 @@ test("exposes the OpenAPI contract", async () => {
   assert.equal(spec.openapi, "3.1.0");
   assert.ok(spec.paths["/v1/events"].get.responses["200"].content["text/event-stream"]);
 });
+
+test("rejects missing, short and example bearer tokens", () => {
+  for (const invalid of ["", "too-short", "replace-with-a-long-random-secret"]) {
+    assert.throws(() => createApp(new MockAdapter(), invalid), /non-placeholder secret/);
+  }
+});
+test("filtered streams keep sending heartbeats during unrelated state changes", {timeout: 2000}, async () => {
+  const adapter = new MockAdapter();
+  const app = createApp(adapter, token, 30);
+  const response = await app.request("/v1/events?kind=temperature", {headers});
+  const reader = response.body!.getReader();
+  let on = false;
+  const timer = setInterval(() => { on = !on; void adapter.control("light.bedroom", {on}); }, 5);
+  try {
+    assert.match(new TextDecoder().decode((await reader.read()).value), /event: devices/);
+    assert.match(new TextDecoder().decode((await reader.read()).value), /event: heartbeat/);
+  } finally { clearInterval(timer); await reader.cancel(); }
+});

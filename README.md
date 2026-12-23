@@ -107,7 +107,7 @@ Mock mode includes two lights, one plug, and temperature/humidity readings for t
 
 Run Home Assistant on the home network (a VM on the Mac during development or the Raspberry Pi when it arrives). Add Hue and Kasa integrations; manual IP configuration may be necessary in a VM. Add SwitchBot Bluetooth on a gateway with supported Bluetooth access. Set DEVICE_MODE=home-assistant, HA_URL, HA_TOKEN (a Home Assistant long-lived access token). HA_SWITCH_IDS is a comma-separated allowlist of safe switches, e.g. switch.desk_lamp. No real switches are exposed by default. All light entities and temperature/humidity sensors are currently discovered.
 
-Never commit tokens. Use HTTPS or an encrypted private tunnel for remote access. Do not expose Home Assistant directly to the internet. For a trusted development network only, HOST=0.0.0.0 enables LAN access; prefer an encrypted tunnel when sending credentials. The Docker image listens on all container interfaces, so bind its host port privately.
+The example token is intentionally blank; the gateway rejects the legacy placeholder and short tokens. Never commit tokens. Use HTTPS or an encrypted private tunnel for remote access. Do not expose Home Assistant directly to the internet. For a trusted development network only, HOST=0.0.0.0 enables LAN access; prefer an encrypted tunnel when sending credentials. The Docker image listens on all container interfaces, so bind its host port privately.
 
 ## API
 
