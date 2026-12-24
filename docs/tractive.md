@@ -97,7 +97,7 @@ actions:
               entity_id: switch.wifi_led
       - conditions:
           - condition: template
-            value_template: "{{ trigger.id in ['return', 'morning'] or (trigger.id == 'reachable' and (is_state('binary_sensor.wifi_power_saving', 'on') or is_state('device_tracker.wifi', 'home'))) }}"
+            value_template: "{{ trigger.id in ['return', 'morning'] or (trigger.id == 'reachable' and (is_state('binary_sensor.wifi_power_saving', 'on') or is_state('device_tracker.wifi', 'home') or is_state('sun.sun', 'above_horizon'))) }}"
           - condition: state
             entity_id: switch.wifi_led
             state: "on"
