@@ -1,3 +1,4 @@
+import { mountMcp, type McpOptions } from "./mcp.js";
 import { chatRequest, propose, streamProposal, type ChatOptions } from "./chat.js";
 import { bodyLimit } from "hono/body-limit";
 import { Hono, type Context } from "hono";
@@ -15,10 +16,11 @@ const kind = z.enum(["all", ...deviceKinds]);
 function select(devices: Device[], filter: z.infer<typeof kind>) {
   return devices.filter(d => filter === "all" || d.kind === filter).sort((a, b) => a.id.localeCompare(b.id));
 }
-type AppOptions = { chat?: ChatOptions; home?: HomeStore; automations?: AutomationEngine; usersJson?: string; gatewayId?: string; history?: SensorHistory; mode?: string; runtime?: () => { rssBytes: number; uptimeSeconds: number; eventLoopP95Ms: number | null; eventLoopMaxMs: number | null } };
+type AppOptions = { mcp?: McpOptions; chat?: ChatOptions; home?: HomeStore; automations?: AutomationEngine; usersJson?: string; gatewayId?: string; history?: SensorHistory; mode?: string; runtime?: () => { rssBytes: number; uptimeSeconds: number; eventLoopP95Ms: number | null; eventLoopMaxMs: number | null } };
 export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, options: AppOptions = {}) {
   const authenticate = createAuthenticator(token, options.usersJson);
   const app = new Hono<{ Variables: { userId: string } }>();
+  if (options.mcp) mountMcp(app, adapter, options.mcp, options);
   app.get("/health", c => c.json({ status: "ok" }));
   app.get("/openapi.json", c => c.json(openapi));
   app.use("/v1/*", async (c, next) => {
@@ -246,3 +248,4 @@ export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, 
   app.onError((_error, c) => c.json({ error: "Device service unavailable" }, 502));
   return app;
 }
+

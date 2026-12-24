@@ -10,6 +10,13 @@ services:
       DEVICE_MODE: ${DEVICE_MODE:-mock}
       CASITA_TOKEN: ${CASITA_TOKEN:-}
       CASITA_USERS_JSON: ${CASITA_USERS_JSON:-}
+      CASITA_MCP_AUTH: ${CASITA_MCP_AUTH:-}
+      CASITA_MCP_TOKEN: ${CASITA_MCP_TOKEN:-}
+      CASITA_MCP_RESOURCE: ${CASITA_MCP_RESOURCE:-}
+      CASITA_MCP_ISSUER: ${CASITA_MCP_ISSUER:-}
+      CASITA_MCP_JWKS: ${CASITA_MCP_JWKS:-}
+      CASITA_MCP_SUBJECTS: ${CASITA_MCP_SUBJECTS:-}
+      CASITA_MCP_WRITE_IDS: ${CASITA_MCP_WRITE_IDS:-}
       GATEWAY_ID: ${GATEWAY_ID:-casita-local}
       HA_URL: ${HA_URL:-http://host.docker.internal:8123}
       HA_TOKEN: ${HA_TOKEN:-}
@@ -47,3 +54,4 @@ services:
 volumes:
   history:
   ha-config:
+

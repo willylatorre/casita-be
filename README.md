@@ -152,3 +152,64 @@ The response contains answer and actions. A plan can propose up to eight light o
 
 ### Streaming chat
 POST /v1/chat/stream accepts the same body and authorization as /v1/chat, sharing the same rate limit. It streams server-sent events: preview contains only a provisional answer string (replace the previous preview), result contains the entire schema- and capability-validated answer and action list, and error is terminal. Treat EOF before result as incomplete. Never apply a preview. The client can close the stream to abort generation; the server also bounds generation to 30 seconds. The existing non-streaming endpoint remains available for older clients. No action executes in either endpoint.
+
+
+## Connect Casita to ChatGPT (MCP)
+
+Casita includes an opt-in, stateless Streamable HTTP MCP server at `POST /mcp`, using the official TypeScript MCP SDK. It shares the existing device adapter and history store. It does not require an OpenAI API key or the in-app chat endpoint. The Raspberry Pi is not required in simulator mode.
+
+```mermaid
+flowchart LR
+    GPT["ChatGPT custom MCP plugin"] -->|OAuth consent / access token| IdP["OAuth 2.1 authorization server"]
+    GPT -->|HTTPS MCP + access token| MCP["Casita /mcp"]
+    MCP -->|Cached JWKS / verify JWT| IdP
+    MCP --> Gate["Read scope + subject allowlist<br/>Write scope + device allowlist"]
+    Gate --> Adapter["Shared Casita device adapter"]
+    Gate --> DB[("SQLite sensor history")]
+    Adapter -->|simulator or real| HA["Simulator / Home Assistant"]
+```
+
+| MCP tool | Access | Purpose |
+| --- | --- | --- |
+| `list_devices` | Read | Paginated current device states with room IDs and control availability |
+| `get_device` | Read | Current state by exact device ID |
+| `get_sensor_history` | Read | Hourly temperature/humidity readings, up to 168 hours |
+| `set_device_power` | Write | Explicitly approved lights/switches only, optional light brightness |
+
+Camera and doorbell states, footage, account credentials, user favorites and raw Home Assistant services are not exposed. Writes are absent by default and only appear for an authorized connection when an explicit device allowlist is configured. A successful write is an accepted command, not confirmation of hardware state. Simulator outputs are marked as simulated. The gateway limits request bodies to 32 KiB, requests to 120/minute and concurrent authenticated MCP requests to eight per process. Device listing is paginated in groups of 50; history is hourly to bound response size.
+
+### ChatGPT setup (OAuth)
+
+For private household data, connect ChatGPT using OAuth, not anonymous access. Casita is an OAuth **resource server**; it does not issue login credentials. Configure an external OAuth 2.1 authorization server that supports ChatGPT's client registration and PKCE requirements (see [OpenAI's authentication guide](https://developers.openai.com/plugins/build/auth)). Its access tokens must be signed JWTs (RS256 or ES256) with an exact issuer, audience matching the MCP URL, expiry, issued-at time, subject and space-separated `scope` claim. Configure `casita:read` and optionally `casita:write` as API scopes. Use short token lifetimes and limit authorized users in the identity provider as well.
+
+Set these environment variables on the gateway (Coolify or Compose):
+
+```dotenv
+CASITA_MCP_AUTH=oauth
+CASITA_MCP_RESOURCE=https://casa.adrianlatorre.com/mcp
+CASITA_MCP_ISSUER=https://your-issuer.example/
+CASITA_MCP_JWKS=https://your-issuer.example/.well-known/jwks.json
+CASITA_MCP_SUBJECTS=exact-adri-sub,exact-anna-sub
+# Initially leave empty (read-only):
+CASITA_MCP_WRITE_IDS=
+```
+
+Use the issuer's actual discovery values, including any trailing slash. Use exact stable subject IDs, not email addresses. The resource also publishes OAuth protected-resource metadata at `/.well-known/oauth-protected-resource/mcp`. Set the external provider's API audience to the exact resource URL, configure the ChatGPT OAuth registration and redirects according to its current documentation, and deploy behind HTTPS. Keep the gateway's normal iOS authentication separate.
+
+In ChatGPT on the web, open Plugins, choose **Add custom MCP server**, enter the name Casita and the MCP URL, select OAuth, then install and authorize the plugin. See [Connect a custom MCP server](https://developers.openai.com/api/docs/guides/custom-mcp-server) for the current flow and account/workspace requirements. Test with read-only prompts (e.g. “What is the temperature in the living room?”) while the gateway is in simulator mode. For writes, add only individually reviewed IDs such as `light.bedroom` to `CASITA_MCP_WRITE_IDS` and grant the write scope in the provider. Do not approve plugs powering heaters, kitchen appliances or other hazardous loads. Reauthorize after expanding scopes.
+
+The external identity provider and live ChatGPT account linking must be configured and verified separately. No anonymous fallback is supported.
+
+### Local MCP development (static bearer)
+
+For MCP clients that support an explicit Authorization header, set `CASITA_MCP_AUTH=bearer` and a distinct `CASITA_MCP_TOKEN` from `openssl rand -hex 32`. This is intended for trusted development clients, not ChatGPT OAuth account linking. Keep the gateway on localhost or HTTPS and never put the token in a URL. Example protocol request:
+
+```sh
+curl -sS http://127.0.0.1:3000/mcp \
+  -H "Authorization: Bearer $CASITA_MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+To disable MCP, unset `CASITA_MCP_AUTH` and restart. Rotate the dedicated token or revoke OAuth access if necessary. MCP is documented here separately from the REST OpenAPI specification because its tools are discovered through the MCP protocol.

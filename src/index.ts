@@ -4,6 +4,7 @@ import { HomeStore } from "./home.js";
 import { AutomationEngine } from "./automations.js";
 import { serve } from "@hono/node-server";
 import { SensorHistory } from "./history.js";
+import { mcpOptions } from "./mcp.js";
 import { createApp } from "./app.js";
 import { HomeAssistantAdapter, MockAdapter } from "./devices.js";
 const mode = process.env.DEVICE_MODE ?? "mock";
@@ -32,7 +33,7 @@ const runtime = () => ({
 });
 const chat = process.env.OPENAI_API_KEY && process.env.OPENAI_MODEL
   ? { key: process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL } : undefined;
-const app = createApp(adapter, token, 15000, { chat, usersJson: process.env.CASITA_USERS_JSON, gatewayId, history, mode, runtime, home, automations });
+const app = createApp(adapter, token, 15000, { chat, mcp: mcpOptions(process.env), usersJson: process.env.CASITA_USERS_JSON, gatewayId, history, mode, runtime, home, automations });
 eventLoop.enable();
 if (adapter instanceof HomeAssistantAdapter) adapter.start();
 history?.start(adapter);
@@ -52,4 +53,5 @@ async function shutdown() {
 }
 process.once("SIGTERM", () => { void shutdown().catch(() => { process.exitCode = 1; }); });
 process.once("SIGINT", () => { void shutdown().catch(() => { process.exitCode = 1; }); });
+
 
