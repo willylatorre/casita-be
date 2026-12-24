@@ -20,6 +20,7 @@ services:
       GATEWAY_ID: ${GATEWAY_ID:-casita-local}
       HA_URL: ${HA_URL:-http://host.docker.internal:8123}
       HA_TOKEN: ${HA_TOKEN:-}
+      HA_TRACTIVE_ENTITIES_JSON: ${HA_TRACTIVE_ENTITIES_JSON:-}
       HA_SWITCH_IDS: ${HA_SWITCH_IDS:-}
       HISTORY_DB: /app/data/history.sqlite
       HOME_DB: /app/data/home.sqlite

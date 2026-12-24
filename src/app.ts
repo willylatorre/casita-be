@@ -1,4 +1,5 @@
 import { mountMcp, type McpOptions } from "./mcp.js";
+import { getPet, type PetEntities } from "./pet.js";
 import { chatRequest, propose, streamProposal, type ChatOptions } from "./chat.js";
 import { bodyLimit } from "hono/body-limit";
 import { Hono, type Context } from "hono";
@@ -7,7 +8,7 @@ import { createAuthenticator } from "./auth.js";
 import type { SensorHistory } from "./history.js";
 import { z } from "zod";
 import { openapi } from "./openapi.js";
-import { deviceKinds, type Adapter, type Device } from "./devices.js";
+import { deviceKinds, HomeAssistantAdapter, type Adapter, type Device } from "./devices.js";
 import { HomeStore, roomId, roomSchema, preferenceSchema } from "./home.js";
 import { SimulatorAdapter, actionSchema, scenarioSchema, SimulationError } from "./simulator.js";
 import { AutomationEngine, ruleSchema } from "./automations.js";
@@ -16,7 +17,7 @@ const kind = z.enum(["all", ...deviceKinds]);
 function select(devices: Device[], filter: z.infer<typeof kind>) {
   return devices.filter(d => filter === "all" || d.kind === filter).sort((a, b) => a.id.localeCompare(b.id));
 }
-type AppOptions = { mcp?: McpOptions; chat?: ChatOptions; home?: HomeStore; automations?: AutomationEngine; usersJson?: string; gatewayId?: string; history?: SensorHistory; mode?: string; runtime?: () => { rssBytes: number; uptimeSeconds: number; eventLoopP95Ms: number | null; eventLoopMaxMs: number | null } };
+type AppOptions = { petEntities?: PetEntities; mcp?: McpOptions; chat?: ChatOptions; home?: HomeStore; automations?: AutomationEngine; usersJson?: string; gatewayId?: string; history?: SensorHistory; mode?: string; runtime?: () => { rssBytes: number; uptimeSeconds: number; eventLoopP95Ms: number | null; eventLoopMaxMs: number | null } };
 export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, options: AppOptions = {}) {
   const authenticate = createAuthenticator(token, options.usersJson);
   const app = new Hono<{ Variables: { userId: string } }>();
@@ -78,6 +79,29 @@ export function createApp(adapter: Adapter, token: string, heartbeatMs = 15000, 
       return c.json({ status: "ready" });
     } catch { return c.json({ status: "unavailable" }, 503); }
   });
+  const petMode = options.mode ?? (adapter instanceof HomeAssistantAdapter ? "home-assistant" : "mock");
+  const demoControls = { led: false, liveTracking: false };
+  const petSnapshot = () => petMode === "home-assistant"
+    ? getPet(petMode, options.petEntities, adapter instanceof HomeAssistantAdapter ? ids => adapter.selectedStates(ids) : undefined)
+    : { ...getPet(petMode), collarLightOn: demoControls.led, liveTrackingOn: demoControls.liveTracking };
+  app.get("/v1/pet", c => c.json(petSnapshot()));
+  const petControl = (key: "led" | "liveTracking") => async (c: Context<{ Variables: { userId: string } }>) => {
+    const body = z.object({ on: z.boolean() }).strict().safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "Invalid collar command" }, 400);
+    if (petMode !== "home-assistant") {
+      demoControls[key] = body.data.on;
+      return c.json({ accepted: true, simulated: true });
+    }
+    const id = options.petEntities?.[key];
+    if (!id || !(adapter instanceof HomeAssistantAdapter)) return c.json({ error: "Collar control not configured" }, 503);
+    const snapshot = petSnapshot();
+    if ((key === "led" ? snapshot.collarLightOn : snapshot.liveTrackingOn) === null) return c.json({ error: "Collar control unavailable" }, 409);
+    await adapter.controlPetSwitch(id, body.data.on);
+    return c.json({ accepted: true, simulated: false });
+  };
+  const collarBody = bodyLimit({ maxSize: 1024, onError: c => c.json({ error: "Payload too large" }, 413) });
+  app.post("/v1/pet/light", collarBody, petControl("led"));
+  app.post("/v1/pet/tracking", collarBody, petControl("liveTracking"));
   app.get("/v1/me", c => c.json({ id: c.get("userId") }));
   app.get("/v1/status", async c => {
     let deviceService = "ready";

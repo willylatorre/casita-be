@@ -213,3 +213,18 @@ curl -sS http://127.0.0.1:3000/mcp \
 ```
 
 To disable MCP, unset `CASITA_MCP_AUTH` and restart. Rotate the dedicated token or revoke OAuth access if necessary. MCP is documented here separately from the REST OpenAPI specification because its tools are discovered through the MCP protocol.
+
+## Wifi (Tractive)
+ 
+A dedicated household pet API exposes battery, activity, rest, sleep, coarse home/away state and charging/power-saving status. Two independent, explicitly configured switch controls set the collar LED and live tracking. It reads the existing HA WebSocket cache by entity ID, without additional network polling. See [Tractive setup and optional walk automations](docs/tractive.md) for the actual configuration and HA YAML templates. These routines are not deployed until the hardware is tested. Pet data and collar control are intentionally excluded from MCP and chat.
+
+```mermaid
+flowchart LR
+    Collar["Wifi's Tractive collar"] --> Tractive["Tractive cloud"]
+    Tractive <-->|Official integration| HA["Home Assistant"]
+    HA -->|Existing state WebSocket| Cache["Casita cached entities"]
+    Cache -->|Authenticated summary| Phone["Wifi tab"]
+    Phone -->|LED / tracking commands| API["Casita pet API"]
+    API -->|Approved HA switch ID| HA
+    HA -.->|Optional local walk routines| Tractive
+```

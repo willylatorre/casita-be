@@ -179,3 +179,32 @@ test("normalizes only exposed changes, suppresses noise and isolates callers", a
   sockets[1].receive({ id:2,type:"result",success:true,result:[light("on")] });
   assert.equal((await adapter.list()).length,1);
 });
+
+
+test("Tractive controls target only configured collar switches, not generic device control", async t => {
+  const {feed,sockets} = setup();
+  t.after(() => feed.stop());
+  const requests: { url: string; body: unknown }[] = [];
+  const adapter = new HomeAssistantAdapter("https://ha.local:8123", "test-token", [], async (url, init) => {
+    requests.push({url:String(url),body:JSON.parse(String(init?.body))});
+    return Response.json([]);
+  }, feed);
+  handshake(sockets[0]);
+  sockets[0].receive({id:2,type:"result",success:true,result:[
+    {entity_id:"switch.wifi_led",state:"off",attributes:{}},
+    {entity_id:"switch.wifi_live_tracking",state:"unavailable",attributes:{}},
+    {entity_id:"switch.other",state:"on",attributes:{}}
+  ]});
+  const token = "d".repeat(64);
+  const app = createApp(adapter, token, 15000, {mode:"home-assistant",petEntities:{led:"switch.wifi_led",liveTracking:"switch.wifi_live_tracking"}});
+  const headers = {"Content-Type":"application/json",Authorization:"Bearer "+token};
+  assert.deepEqual(await adapter.list(), []);
+  assert.equal((await app.request("/v1/pet/light",{method:"POST",headers,body:'{"on":true}'})).status,200);
+  assert.deepEqual(requests,[{url:"https://ha.local:8123/api/services/switch/turn_on",body:{entity_id:"switch.wifi_led"}}]);
+  assert.equal((await app.request("/v1/pet/tracking",{method:"POST",headers,body:'{"on":true}'})).status,409);
+  assert.equal((await app.request("/v1/devices/switch.wifi_led/control",{method:"POST",headers,body:'{"on":true}'})).status,404);
+  assert.equal(requests.length,1);
+  sockets[0].drop();
+  assert.equal((await app.request("/v1/pet/light",{method:"POST",headers,body:'{"on":false}'})).status,409);
+  assert.equal(requests.length,1);
+});

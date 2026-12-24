@@ -4,6 +4,7 @@ import { HomeStore } from "./home.js";
 import { AutomationEngine } from "./automations.js";
 import { serve } from "@hono/node-server";
 import { SensorHistory } from "./history.js";
+import { petEntities } from "./pet.js";
 import { mcpOptions } from "./mcp.js";
 import { createApp } from "./app.js";
 import { HomeAssistantAdapter, MockAdapter } from "./devices.js";
@@ -15,6 +16,8 @@ const haToken = process.env.HA_TOKEN;
 const switchIds = (process.env.HA_SWITCH_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean);
 if (switchIds.some(id => !/^switch\.[a-z0-9_]+$/.test(id))) throw new Error("Invalid HA_SWITCH_IDS");
 if (mode === "home-assistant" && (!url || !haToken)) throw new Error("HA_URL and HA_TOKEN required");
+const tractiveEntities = petEntities(process.env.HA_TRACTIVE_ENTITIES_JSON);
+if ([tractiveEntities?.led, tractiveEntities?.liveTracking].some(id => id && switchIds.includes(id))) throw new Error("Keep Tractive controls out of HA_SWITCH_IDS");
 const adapter = mode === "home-assistant" ? new HomeAssistantAdapter(url!, haToken!, switchIds) : mode === "simulator" ? new SimulatorAdapter() : new MockAdapter();
 const port = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
@@ -33,7 +36,7 @@ const runtime = () => ({
 });
 const chat = process.env.OPENAI_API_KEY && process.env.OPENAI_MODEL
   ? { key: process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL } : undefined;
-const app = createApp(adapter, token, 15000, { chat, mcp: mcpOptions(process.env), usersJson: process.env.CASITA_USERS_JSON, gatewayId, history, mode, runtime, home, automations });
+const app = createApp(adapter, token, 15000, { chat, petEntities: tractiveEntities, mcp: mcpOptions(process.env), usersJson: process.env.CASITA_USERS_JSON, gatewayId, history, mode, runtime, home, automations });
 eventLoop.enable();
 if (adapter instanceof HomeAssistantAdapter) adapter.start();
 history?.start(adapter);

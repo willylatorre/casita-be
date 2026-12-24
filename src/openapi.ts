@@ -1,3 +1,4 @@
+import { petSchema } from "./pet.js";
 import { chatRequest, chatReply } from "./chat.js";
 import { z } from "zod";
 import { deviceKinds } from "./devices.js";
@@ -30,6 +31,20 @@ export const openapi = {
   info: { title: "Casita Gateway API", version: "0.4.0", description: "Local-first device control and state synchronization." },
   security: [{ bearerAuth: [] }],
   paths: {
+    "/v1/pet/tracking": { post: {
+      summary: "Set Wifi's explicitly configured live tracking mode",
+      requestBody: { required: true, content: json(z.toJSONSchema(z.object({ on: z.boolean() }).strict())) },
+      responses: { "200": response("Accepted, not physical confirmation", { type: "object", properties: { accepted: { const: true }, simulated: { type: "boolean" } } }), "400": error("Invalid command"), "401": error("Unauthorized"), "409": error("Collar unavailable"), "503": error("Tracking not configured"), "502": error("Gateway unavailable") }
+    } },
+    "/v1/pet/light": { post: {
+      summary: "Set Wifi's explicitly configured Tractive collar LED",
+      requestBody: { required: true, content: json(z.toJSONSchema(z.object({ on: z.boolean() }).strict())) },
+      responses: { "200": response("Accepted, not physical confirmation", { type: "object", properties: { accepted: { const: true }, simulated: { type: "boolean" } } }), "400": error("Invalid command"), "401": error("Unauthorized"), "409": error("Collar unavailable"), "503": error("LED not configured"), "502": error("Gateway unavailable") }
+    } },
+    "/v1/pet": { get: {
+      summary: "Read Wifi's tracker and activity summary (no precise coordinates)",
+      responses: { "200": response("Pet snapshot; unavailable metrics are null", z.toJSONSchema(petSchema)), "401": error("Unauthorized") }
+    } },
     "/v1/chat": { post: {
       summary: "Ask a question or preview device changes without executing them",
       requestBody: { required: true, content: json(z.toJSONSchema(chatRequest)) },
@@ -145,3 +160,4 @@ export const openapi = {
     }
   }
 };
+

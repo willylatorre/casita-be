@@ -66,6 +66,13 @@ export class HAStateFeed {
     if (!this.states) throw new Error("Home Assistant state not synchronized");
     return structuredClone([...this.states.values()]);
   }
+  selectedStates(ids: readonly string[]): HAState[] {
+    if (!this.states) throw new Error("Home Assistant state not synchronized");
+    return ids.flatMap(id => {
+      const state = this.states!.get(id);
+      return state ? [structuredClone(state)] : [];
+    });
+  }
   subscribe(listener: (update: FeedUpdate) => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };

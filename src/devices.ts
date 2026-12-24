@@ -85,6 +85,7 @@ export class HomeAssistantAdapter implements Adapter {
     try { this.rebuild(); } catch { /* Feed is not ready yet. */ }
   }
   start() { this.feed.start(); }
+  selectedStates(ids: readonly string[]) { return this.feed.selectedStates(ids); }
   stop() { this.feed.stop(); }
   subscribe(listener: () => void) {
     this.listeners.add(listener);
@@ -128,6 +129,12 @@ export class HomeAssistantAdapter implements Adapter {
     if (!this.devices) throw new Error("Home Assistant state not synchronized");
     return Array.from(this.devices.values(), device => ({ ...device }));
   }
+  async controlPetSwitch(id: string, on: boolean) {
+    if (!/^switch\.[a-z0-9_]+$/.test(id)) throw new Error("Invalid collar switch entity");
+    const state = this.feed.selectedStates([id])[0];
+    if (!state || !["on", "off"].includes(state.state)) throw new Error("Collar switch unavailable");
+    await this.request("/api/services/switch/" + (on ? "turn_on" : "turn_off"), { entity_id: id });
+  }
   async control(id: string, command: Command) {
     const domain = /^light\.[a-z0-9_]+$/.test(id) ? "light"
       : /^switch\.[a-z0-9_]+$/.test(id) && this.switchIds.has(id) ? "switch" : null;
@@ -137,3 +144,4 @@ export class HomeAssistantAdapter implements Adapter {
     });
   }
 }
+
